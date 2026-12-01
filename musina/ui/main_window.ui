@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>MainWindow</class>
+ <widget class="QMainWindow" name="MainWindow">
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>1220</width><height>790</height></rect>
+  </property>
+  <property name="windowTitle">
+   <string>Система анализа данных и регрессионного моделирования</string>
+  </property>
+  <widget class="QWidget" name="centralwidget">
+   <layout class="QVBoxLayout" name="mainLayout">
+    <property name="spacing"><number>10</number></property>
+    <property name="leftMargin"><number>16</number></property>
+    <property name="topMargin"><number>14</number></property>
+    <property name="rightMargin"><number>16</number></property>
+    <property name="bottomMargin"><number>14</number></property>
+    <item>
+     <widget class="QLabel" name="titleLabel">
+      <property name="font"><font><pointsize>13</pointsize><weight>75</weight><bold>true</bold></font></property>
+      <property name="text"><string>Система исследования зависимостей и регрессионного моделирования</string></property>
+     </widget>
+    </item>
+    <item>
+     <widget class="QLabel" name="subtitleLabel">
+      <property name="text"><string>УУНиТ, кафедра АСУ  |  «Введение в машинное обучение»  |  гр. ИВТ-ИСУ-302Б: Мусина А.Р., Ахмадишин А.А.</string></property>
+     </widget>
+    </item>
+    <item>
+     <layout class="QHBoxLayout" name="topSplitLayout">
+      <property name="spacing"><number>14</number></property>
+      <item>
+       <widget class="QGroupBox" name="datasetGroup">
+        <property name="title"><string>Датасет и ручное описание работы</string></property>
+        <layout class="QVBoxLayout" name="dsGroupLayout">
+         <item>
+          <layout class="QFormLayout" name="dsFormLayout">
+           <item row="0" column="0"><widget class="QLabel" name="lblDsName"><property name="text"><string>Название набора:</string></property></widget></item>
+           <item row="0" column="1"><widget class="QLineEdit" name="dsNameEdit"/></item>
+           <item row="1" column="0"><widget class="QLabel" name="lblDsTopic"><property name="text"><string>Описание датасета:</string></property></widget></item>
+           <item row="1" column="1">
+            <widget class="QPlainTextEdit" name="dsDescEdit">
+             <property name="maximumSize"><size><width>16777215</width><height>72</height></size></property>
+             <property name="placeholderText"><string>Впишите описание датасета и тему работы...</string></property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+         <item><widget class="QLabel" name="dsInfoLabel"><property name="text"><string>Датасет не загружен.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+         <item>
+          <layout class="QHBoxLayout" name="dsBtnLayout">
+           <item><widget class="QPushButton" name="btnLoadCsv"><property name="text"><string>Загрузить датасет (CSV)...</string></property></widget></item>
+           <item><widget class="QPushButton" name="btnSaveDesc"><property name="text"><string>Сохранить описание в БД</string></property></widget></item>
+           <item><spacer name="dsBtnSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item>
+           <item><widget class="QPushButton" name="btnViewDb"><property name="text"><string>Просмотр таблиц БД (SQLite)</string></property></widget></item>
+          </layout>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item>
+       <widget class="QGroupBox" name="tasksGroup">
+        <property name="title"><string>Дочерние формы по задачам регрессии</string></property>
+        <layout class="QVBoxLayout" name="tasksGroupLayout">
+         <item>
+          <widget class="QGroupBox" name="task1Box">
+           <property name="title"><string>Задача 1 (участник 1)</string></property>
+           <layout class="QVBoxLayout" name="t1Layout">
+            <item>
+             <layout class="QHBoxLayout" name="t1FieldsLayout">
+              <item><widget class="QLabel" name="lblT1User"><property name="text"><string>Исполнитель:</string></property></widget></item>
+              <item><widget class="QLineEdit" name="t1UserEdit"><property name="text"><string>Ахмадишин А.А.</string></property></widget></item>
+              <item><widget class="QLabel" name="lblT1Target"><property name="text"><string>Целевой признак:</string></property></widget></item>
+              <item><widget class="QComboBox" name="t1TargetCombo"><property name="minimumSize"><size><width>145</width><height>0</height></size></property></widget></item>
+             </layout>
+            </item>
+            <item>
+             <layout class="QHBoxLayout" name="t1BottomLayout">
+              <item><widget class="QLabel" name="t1StatusLabel"><property name="text"><string>Этапы: -</string></property></widget></item>
+              <item><widget class="QPushButton" name="btnOpenTask1"><property name="objectName"><string>btnOpenTask1</string></property><property name="text"><string>Открыть форму задачи 1</string></property></widget></item>
+             </layout>
+            </item>
+           </layout>
+          </widget>
+         </item>
+         <item>
+          <widget class="QGroupBox" name="task2Box">
+           <property name="title"><string>Задача 2 (участник 2)</string></property>
+           <layout class="QVBoxLayout" name="t2Layout">
+            <item>
+             <layout class="QHBoxLayout" name="t2FieldsLayout">
+              <item><widget class="QLabel" name="lblT2User"><property name="text"><string>Исполнитель:</string></property></widget></item>
+              <item><widget class="QLineEdit" name="t2UserEdit"><property name="text"><string>Мусина А.Р.</string></property></widget></item>
+              <item><widget class="QLabel" name="lblT2Target"><property name="text"><string>Целевой признак:</string></property></widget></item>
+              <item><widget class="QComboBox" name="t2TargetCombo"><property name="minimumSize"><size><width>145</width><height>0</height></size></property></widget></item>
+             </layout>
+            </item>
+            <item>
+             <layout class="QHBoxLayout" name="t2BottomLayout">
+              <item><widget class="QLabel" name="t2StatusLabel"><property name="text"><string>Этапы: -</string></property></widget></item>
+              <item><widget class="QPushButton" name="btnOpenTask2"><property name="text"><string>Открыть форму задачи 2</string></property></widget></item>
+             </layout>
+            </item>
+           </layout>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+     </layout>
+    </item>
+    <item>
+     <widget class="QTabWidget" name="previewTabs">
+      <widget class="QWidget" name="tabFeatures">
+       <attribute name="title"><string>Структура признаков датасета</string></attribute>
+       <layout class="QVBoxLayout" name="tabFeatLayout"><item><widget class="QTableWidget" name="featuresTable"/></item></layout>
+      </widget>
+      <widget class="QWidget" name="tabPreview">
+       <attribute name="title"><string>Объект выборки (предпросмотр CSV)</string></attribute>
+       <layout class="QVBoxLayout" name="tabPrevLayout"><item><widget class="QTableWidget" name="previewTable"/></item></layout>
+      </widget>
+     </widget>
+    </item>
+   </layout>
+  </widget>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>
