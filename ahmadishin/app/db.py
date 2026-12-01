@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS hypothesis (
 CREATE TABLE IF NOT EXISTS model (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id     INTEGER REFERENCES task(id),
+    name        TEXT,
     model_type  TEXT,
     encoder     TEXT,
     scaler      TEXT,
@@ -213,6 +214,99 @@ class Database:
             )
             columns = [d[0] for d in cur.description]
             return [dict(zip(columns, row)) for row in cur.fetchall()]
+
+    def save_model(self, task_id: int, model_type: str, encoder: str, scaler: str,
+                   train_share: float, val_share: float, test_share: float,
+                   random_state: int, intercept: float, n_features: int,
+                   name: str) -> int:
+        with self._connect() as con:
+            cur = con.execute(
+                "INSERT INTO model (task_id, name, model_type, encoder, scaler, train_share,"
+                " val_share, test_share, random_state, intercept, n_features)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (task_id, name, model_type, encoder, scaler, train_share, val_share,
+                 test_share, random_state, intercept, n_features),
+            )
+            return int(cur.lastrowid)
+
+    def save_weights(self, model_id: int, coefs) -> None:
+        rows = [(model_id, str(row["Фактор"]), float(row["Коэффициент"]),
+                 float(row["Вклад, %"]), int(row["Ранг"]))
+                for _, row in coefs.iterrows()]
+        with self._connect() as con:
+            con.executemany(
+                "INSERT INTO weight (model_id, feature, value, importance, rank)"
+                " VALUES (?,?,?,?,?)", rows,
+            )
+
+    def save_metrics(self, model_id: int, metrics: dict, split: tuple) -> None:
+        parts = ("train", "val", "test")
+        with self._connect() as con:
+            for part, n_objects in zip(parts, split):
+                con.execute(
+                    "INSERT INTO split_info (model_id, part, n_objects, share) VALUES (?,?,?,?)",
+                    (model_id, part, int(n_objects), 0.0),
+                )
+                values = metrics.get(part)
+                if not values:
+                    continue
+                for metric, value in values.items():
+                    con.execute(
+                        "INSERT INTO metric_value (model_id, part, metric, value)"
+                        " VALUES (?,?,?,?)", (model_id, part, metric, float(value)),
+                    )
+
+    def list_models(self, task_id: int) -> list[dict]:
+        with self._connect() as con:
+            cur = con.execute(
+                "SELECT id, name, model_type, encoder, scaler, n_features FROM model"
+                " WHERE task_id=? ORDER BY id", (task_id,),
+            )
+            columns = [d[0] for d in cur.description]
+            return [dict(zip(columns, row)) for row in cur.fetchall()]
+
+    def load_model(self, model_id: int) -> dict:
+        with self._connect() as con:
+            cur = con.execute(
+                "SELECT id, name, model_type, encoder, scaler, intercept, n_features"
+                " FROM model WHERE id=?", (model_id,),
+            )
+            columns = [d[0] for d in cur.description]
+            row = cur.fetchone()
+            if row is None:
+                return {}
+            record = dict(zip(columns, row))
+
+            cur = con.execute(
+                "SELECT feature, value, importance, rank FROM weight WHERE model_id=?"
+                " ORDER BY rank", (model_id,),
+            )
+            record["coefs"] = [{"Фактор": f, "Коэффициент": v, "Вклад, %": i, "Ранг": r}
+                               for f, v, i, r in cur.fetchall()]
+
+            cur = con.execute(
+                "SELECT part, metric, value FROM metric_value WHERE model_id=?",
+                (model_id,),
+            )
+            metrics: dict[str, dict] = {}
+            for part, metric, value in cur.fetchall():
+                metrics.setdefault(part, {})[metric] = value
+            record["metrics"] = metrics
+
+            cur = con.execute(
+                "SELECT part, n_objects FROM split_info WHERE model_id=?",
+                (model_id,),
+            )
+            sizes = dict(cur.fetchall())
+            record["split"] = (sizes.get("train", 0), sizes.get("val", 0),
+                               sizes.get("test", 0))
+            return record
+
+    def delete_model(self, model_id: int) -> None:
+        with self._connect() as con:
+            for table in ("weight", "metric_value", "split_info", "model_param"):
+                con.execute(f"DELETE FROM {table} WHERE model_id=?", (model_id,))
+            con.execute("DELETE FROM model WHERE id=?", (model_id,))
 
     def save_factors(self, dataset_id: int, encoders: dict[str, str]) -> None:
         with self._connect() as con:

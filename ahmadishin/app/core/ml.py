@@ -130,25 +130,108 @@ ALGORITHMS = {
 }
 
 
-def significant_factors(df: pd.DataFrame, target: str, factors: list[str]) -> list[str]:
-    """Отбор факторов по |r| с целью, как в лабораторной работе."""
-    y = pd.to_numeric(df[target], errors="coerce")
+def factor_profile(df: pd.DataFrame, target: str, columns: list[str],
+                   corr_threshold: float = 0.9) -> pd.DataFrame:
+    """Характеристики факторов: тип, уникальные, связь с целью и дубли."""
+    y = pd.to_numeric(df[target], errors="coerce") if target in df.columns else None
+    rows = []
+    numeric = {}
+
+    for col in columns:
+        series = df[col]
+        coerced = coerce_numeric(series)
+        is_numeric = pd.api.types.is_numeric_dtype(coerced)
+        unique = int(coerced.nunique(dropna=True))
+
+        r = None
+        if is_numeric and y is not None:
+            pair = pd.concat([coerced, y], axis=1).dropna()
+            if len(pair) >= 3 and pair.iloc[:, 0].nunique() > 1:
+                value = pair.iloc[:, 0].corr(pair.iloc[:, 1])
+                if not pd.isna(value):
+                    r = float(value)
+
+        rows.append({
+            "Признак": str(col),
+            "Тип": "Числовой" if is_numeric else "Категориальный",
+            "Проп., %": round(float(series.isna().mean() * 100), 1),
+            "Уникальных": unique,
+            "r с целью": None if r is None else round(r, 4),
+        })
+        if is_numeric:
+            numeric[str(col)] = (coerced, r, unique)
+
+    status: dict[str, str] = {}
+    partner: dict[str, str] = {}
+    partner_r: dict[str, float] = {}
+    for name, (_values, _r, unique) in numeric.items():
+        if unique < 2:
+            status[name] = "постоянный"
+
+    names = [n for n, (_v, _r, u) in numeric.items() if u >= 2]
+    if len(names) >= 2:
+        frame = pd.DataFrame({n: numeric[n][0] for n in names})
+        corr = frame.corr().abs()
+        pairs = []
+        for i, left in enumerate(names):
+            for right in names[i + 1:]:
+                value = corr.loc[left, right]
+                if not pd.isna(value) and value >= corr_threshold:
+                    pairs.append((float(value), left, right))
+        pairs.sort(key=lambda item: item[0], reverse=True)
+
+        dropped: set[str] = set()
+        for _value, left, right in pairs:
+            if left in dropped or right in dropped:
+                continue
+            r_left = abs(numeric[left][1]) if numeric[left][1] is not None else -1.0
+            r_right = abs(numeric[right][1]) if numeric[right][1] is not None else -1.0
+            drop, keep = (right, left) if r_left >= r_right else (left, right)
+            dropped.add(drop)
+            status[drop] = "дубль"
+            partner[drop] = keep
+            partner_r[drop] = _value
+
+    for row in rows:
+        row["Статус"] = status.get(row["Признак"], "")
+        row["Дубль"] = partner.get(row["Признак"], "")
+        row["r дубля"] = partner_r.get(row["Признак"])
+
+    return pd.DataFrame(rows, columns=["Признак", "Тип", "Проп., %", "Уникальных",
+                                       "r с целью", "Статус", "Дубль", "r дубля"])
+
+
+def auto_factors(df: pd.DataFrame, target: str, factors: list[str],
+                 corr_threshold: float = 0.9) -> list[str]:
+    """Автоподбор: значимые по |r| числовые факторы без постоянных и дублей."""
+    profile = factor_profile(df, target, factors, corr_threshold)
     kept = []
-    for col in factors:
-        x = coerce_numeric(df[col])
-        if not pd.api.types.is_numeric_dtype(x):
+    for _, row in profile.iterrows():
+        if row["Статус"] or row["r с целью"] is None:
             continue
-        pair = pd.concat([x, y], axis=1).dropna()
-        if len(pair) < 3 or pair.iloc[:, 0].nunique() < 2:
-            continue
-        r = pair.iloc[:, 0].corr(pair.iloc[:, 1])
-        if not pd.isna(r) and abs(r) >= MIN_CORR:
-            kept.append(col)
+        if abs(float(row["r с целью"])) >= MIN_CORR:
+            kept.append(row["Признак"])
     return kept
 
 
 MAX_CATEGORIES = 20
 TARGET_SMOOTHING = 10.0
+
+
+def encode_factors(df: pd.DataFrame, factors: list[str], encoder: str,
+                   target: str = "") -> tuple[pd.DataFrame, dict[str, list[str]]]:
+    """Кодирует факторы и возвращает данные вместе с группами новых столбцов."""
+    categorical = [c for c in factors if detect_kind(df[c]) != "Числовой"]
+    y = pd.to_numeric(df[target], errors="coerce") if target in df.columns else None
+    encoded, _means, _fallback, _cats = _encode(df, factors, categorical, encoder, y)
+
+    groups: dict[str, list[str]] = {}
+    for column in encoded.columns:
+        source = column
+        if column not in factors:
+            source = next((f for f in factors if column.startswith(f + "_")), column)
+        groups.setdefault(source, []).append(column)
+    return encoded, groups
 
 
 def _category_means(series: pd.Series, y: pd.Series) -> pd.Series:
@@ -162,14 +245,24 @@ def _category_means(series: pd.Series, y: pd.Series) -> pd.Series:
     return smoothed
 
 
+def _binary_columns(codes: np.ndarray, width: int) -> dict[str, np.ndarray]:
+    """Раскладывает номер категории в битовые колонки."""
+    out = {}
+    for bit in range(width):
+        out[bit] = ((codes.astype(int) >> bit) & 1).astype(float)
+    return out
+
+
 def _encode(df: pd.DataFrame, factors: list[str], categorical: list[str],
             encoder: str, y_fit: pd.Series | None = None,
             means: dict[str, pd.Series] | None = None,
-            fallback: float | None = None
-            ) -> tuple[pd.DataFrame, dict[str, pd.Series], float]:
+            fallback: float | None = None,
+            categories: dict[str, list[str]] | None = None
+            ) -> tuple[pd.DataFrame, dict[str, pd.Series], float, dict[str, list[str]]]:
     """Кодирует факторы; при Target-кодировании средние берутся из обучающей части."""
     parts = {}
     fitted: dict[str, pd.Series] = {}
+    fitted_categories: dict[str, list[str]] = {}
 
     if fallback is None:
         fallback = float(np.nanmean(y_fit.to_numpy(dtype=float))) if y_fit is not None else 0.0
@@ -195,6 +288,16 @@ def _encode(df: pd.DataFrame, factors: list[str], categorical: list[str],
                 table = _category_means(series, y_fit)
                 fitted[col] = table
             parts[col] = series.map(table).fillna(fallback).astype(float).to_numpy()
+        elif encoder_here == "Бинарное":
+            order = (categories or {}).get(col)
+            if order is None:
+                order = sorted(series.unique())
+                fitted_categories[col] = order
+            positions = {name: i for i, name in enumerate(order)}
+            codes = series.map(positions).fillna(-1).to_numpy()
+            width = max(1, int(np.ceil(np.log2(max(2, len(order))))))
+            for bit, values in _binary_columns(codes, width).items():
+                parts[f"{col}_бит{bit}"] = values
         else:
             top = series.value_counts().head(MAX_CATEGORIES).index
             grouped = series.where(series.isin(top), other="прочее")
@@ -202,7 +305,7 @@ def _encode(df: pd.DataFrame, factors: list[str], categorical: list[str],
             for name in dummies.columns:
                 parts[name] = dummies[name].to_numpy()
 
-    return pd.DataFrame(parts), fitted, fallback
+    return pd.DataFrame(parts), fitted, fallback, fitted_categories
 
 
 def train_model(df: pd.DataFrame, target: str, factors: list[str], algo: str, scaler_name: str,
@@ -233,11 +336,14 @@ def train_model(df: pd.DataFrame, target: str, factors: list[str], algo: str, sc
         X_val, y_val = None, None
         X_test, y_test = X_rest, y_rest
 
-    X_train_enc, means, fallback = _encode(X_train, factors, categorical, encoder, y_train)
-    X_test_enc, _, _ = _encode(X_test, factors, categorical, encoder, None, means, fallback)
+    X_train_enc, means, fallback, cats = _encode(X_train, factors, categorical, encoder,
+                                                 y_train)
+    X_test_enc, _, _, _ = _encode(X_test, factors, categorical, encoder, None, means,
+                                  fallback, cats)
     X_val_enc = None
     if X_val is not None:
-        X_val_enc, _, _ = _encode(X_val, factors, categorical, encoder, None, means, fallback)
+        X_val_enc, _, _, _ = _encode(X_val, factors, categorical, encoder, None, means,
+                                     fallback, cats)
 
     X_test_enc = X_test_enc.reindex(columns=X_train_enc.columns, fill_value=0.0)
     if X_val_enc is not None:
@@ -301,6 +407,7 @@ def train_model(df: pd.DataFrame, target: str, factors: list[str], algo: str, sc
         "encoder": encoder,
         "intercept": float(model.intercept_),
         "n_factors": len(keep),
+        "n_source": len(factors),
         "split": (int(len(X_train_enc)),
                   0 if X_val_enc is None else int(len(X_val_enc)),
                   int(len(X_test_enc))),

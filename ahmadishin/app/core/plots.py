@@ -12,13 +12,13 @@ matplotlib.rcParams["font.family"] = "DejaVu Sans"
 matplotlib.rcParams["axes.unicode_minus"] = False
 
 ANALYSIS_CHARTS = [
-    ("hist", "Гистограмма выбранного признака", False),
-    ("box", "Ящик с усами выбранного признака", False),
-    ("scatter", "Диаграмма рассеяния: признак — цель", True),
-    ("missing", "Карта пропусков по всем признакам", False),
-    ("corr_target", "Столбчатая диаграмма корреляций с целью", True),
-    ("heatmap", "Тепловая карта корреляций числовых факторов", False),
-    ("count", "Частоты категорий выбранного признака", False),
+    ("hist", "Гистограмма распределения признака", False),
+    ("box", "Диаграмма размаха", False),
+    ("scatter", "Диаграмма рассеяния", True),
+    ("missing", "Матрица пропусков", False),
+    ("corr_target", "Линейчатая диаграмма корреляций с целью", True),
+    ("heatmap", "Тепловая карта корреляций", False),
+    ("count", "Распределение частот категорий", False),
 ]
 
 # признаки-утечки: исключаются из факторов и матриц корреляций
@@ -50,7 +50,7 @@ def box(df: pd.DataFrame, col: str) -> bytes:
     s = pd.to_numeric(df[col], errors="coerce").dropna()
     ax.boxplot(s, vert=False, patch_artist=True,
                boxprops=dict(facecolor="#dbe7fb", edgecolor="#245bd0"))
-    ax.set_title(f"Ящик с усами: «{col}»")
+    ax.set_title(f"Диаграмма размаха: «{col}»")
     ax.set_xlabel(col)
     return _png(fig)
 
@@ -76,7 +76,7 @@ def missing_map(df: pd.DataFrame) -> bytes:
     ax.imshow(sample.T.to_numpy(), aspect="auto", cmap="viridis", interpolation="nearest")
     ax.set_yticks(range(len(df.columns)))
     ax.set_yticklabels([str(c)[:22] for c in df.columns], fontsize=6)
-    ax.set_title("Карта пропусков (жёлтый — пропуск)")
+    ax.set_title("Матрица пропусков (жёлтый — пропуск)")
     ax.set_xlabel("Индекс строки")
     return _png(fig)
 
@@ -87,7 +87,7 @@ def corr_bar(corr: pd.DataFrame, target: str) -> bytes:
     colors = ["#c0392b" if v < 0 else "#245bd0" for v in data["Корреляция с целью"]]
     ax.barh(data["Признак"], data["Корреляция с целью"], color=colors)
     ax.axvline(0, color="#6b7a90", lw=0.8)
-    ax.set_title(f"Корреляция факторов с целью «{target}»")
+    ax.set_title(f"Корреляции факторов с целью «{target}»")
     ax.set_xlabel("Коэффициент корреляции Пирсона")
     return _png(fig)
 
