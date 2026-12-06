@@ -116,6 +116,18 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as con:
             con.executescript(SCHEMA)
+            self._migrate(con)
+
+    @staticmethod
+    def _migrate(con: sqlite3.Connection) -> None:
+        """Добавляет колонки ДИ в базы, созданные до их появления."""
+        columns = {row[1] for row in
+                   con.execute("PRAGMA table_info(metric_value)").fetchall()}
+        for name, kind in (("ci_low", "REAL"), ("ci_high", "REAL"),
+                           ("n_boot", "INTEGER"), ("conf", "REAL")):
+            if name not in columns:
+                con.execute(f"ALTER TABLE metric_value ADD COLUMN {name} {kind}")
+        con.commit()
 
     def _connect(self) -> sqlite3.Connection:
         con = sqlite3.connect(self.path)
@@ -239,8 +251,11 @@ class Database:
                 " VALUES (?,?,?,?,?)", rows,
             )
 
-    def save_metrics(self, model_id: int, metrics: dict, split: tuple) -> None:
+    def save_metrics(self, model_id: int, metrics: dict, split: tuple,
+                     ci: dict | None = None, n_boot: int = 0,
+                     conf: float = 0.95) -> None:
         parts = ("train", "val", "test")
+        ci = ci or {}
         with self._connect() as con:
             for part, n_objects in zip(parts, split):
                 con.execute(
@@ -251,9 +266,16 @@ class Database:
                 if not values:
                     continue
                 for metric, value in values.items():
+                    low, high = ci.get(metric, (None, None)) if part == "test" \
+                        else (None, None)
                     con.execute(
-                        "INSERT INTO metric_value (model_id, part, metric, value)"
-                        " VALUES (?,?,?,?)", (model_id, part, metric, float(value)),
+                        "INSERT INTO metric_value (model_id, part, metric, value,"
+                        " ci_low, ci_high, n_boot, conf)"
+                        " VALUES (?,?,?,?,?,?,?,?)",
+                        (model_id, part, metric, float(value),
+                         None if low is None else float(low),
+                         None if high is None else float(high),
+                         int(n_boot) if low is not None else 0, float(conf)),
                     )
 
     def list_models(self, task_id: int) -> list[dict]:
@@ -285,13 +307,21 @@ class Database:
                                for f, v, i, r in cur.fetchall()]
 
             cur = con.execute(
-                "SELECT part, metric, value FROM metric_value WHERE model_id=?",
+                "SELECT part, metric, value, ci_low, ci_high, n_boot, conf"
+                " FROM metric_value WHERE model_id=?",
                 (model_id,),
             )
             metrics: dict[str, dict] = {}
-            for part, metric, value in cur.fetchall():
+            intervals: dict[str, dict] = {}
+            boot = {}
+            for part, metric, value, ci_low, ci_high, n_boot, conf in cur.fetchall():
                 metrics.setdefault(part, {})[metric] = value
+                if ci_low is not None and ci_high is not None:
+                    intervals.setdefault(part, {})[metric] = (ci_low, ci_high)
+                    boot[part] = (int(n_boot or 0), float(conf or 0.95))
             record["metrics"] = metrics
+            record["ci"] = intervals.get("test", {})
+            record["n_boot"], record["conf"] = boot.get("test", (0, 0.95))
 
             cur = con.execute(
                 "SELECT part, n_objects FROM split_info WHERE model_id=?",

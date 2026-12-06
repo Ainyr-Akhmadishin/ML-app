@@ -122,7 +122,7 @@ def heatmap(df: pd.DataFrame) -> bytes:
 
 
 def count(df: pd.DataFrame, col: str) -> bytes:
-    s = df[col].astype(str)
+    s = df[col].fillna("пропуск").astype(str)
     counts = s.value_counts().head(20)
     fig, ax = plt.subplots(figsize=(7.5, max(3.4, 0.32 * len(counts) + 1.4)))
     ax.barh(counts.index[::-1], counts.to_numpy()[::-1], color="#2f6fed")
@@ -139,4 +139,37 @@ def coef_bar(coefs: pd.DataFrame) -> bytes:
     ax.axvline(0, color="#6b7a90", lw=0.8)
     ax.set_title("Коэффициенты модели")
     ax.set_xlabel("Вклад фактора в прогноз")
+    return _png(fig)
+
+
+def metrics_bar(names: list[str], values: dict[str, list[float]],
+                intervals: dict[str, list[tuple[float, float] | None]] | None = None,
+                title: str = "Метрики сохранённых моделей (test)",
+                figsize: tuple[float, float] | None = None) -> bytes:
+    """Столбики метрик по моделям, по отдельной панели на метрику.
+
+    intervals — доверительные интервалы (низ, верх) для каждого столбика;
+    если заданы, на столбиках рисуются усы.
+    """
+    if not names:
+        return b""
+    size = figsize or (11, max(3.0, 0.42 * len(names) + 1.6))
+    fig, axes = plt.subplots(1, 3, figsize=size)
+    for ax, metric in zip(axes, ("MAE", "MSE", "R²")):
+        data = values.get(metric, [0.0] * len(names))
+        errs = (intervals or {}).get(metric)
+        xerr = None
+        if errs:
+            lower = np.array([max(0.0, d - (p[0] if p else d))
+                              for d, p in zip(data[::-1], errs[::-1])])
+            upper = np.array([max(0.0, (p[1] if p else d) - d)
+                              for d, p in zip(data[::-1], errs[::-1])])
+            xerr = np.vstack([lower, upper])
+        ax.barh(names[::-1], data[::-1], color="#2f6fed", xerr=xerr,
+                capsize=3, error_kw={"ecolor": "#1a2433", "lw": 1.0})
+        ax.axvline(0, color="#6b7a90", lw=0.8)
+        ax.set_title(metric)
+        ax.tick_params(labelsize=8)
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
+    fig.suptitle(title)
     return _png(fig)
