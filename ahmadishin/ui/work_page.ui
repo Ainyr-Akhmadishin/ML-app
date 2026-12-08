@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="UTF-8"?>
+<?xml version="1.0" encoding="UTF-8"?>
 <ui version="4.0">
  <class>WorkPage</class>
  <widget class="QWidget" name="WorkPage">
@@ -189,6 +189,19 @@
            <property name="toolTip"><string>Удалить признаки, у которых изменчивость ниже выбранного порога</string></property>
           </widget>
          </item>
+         <item><widget class="QLabel" name="lbl_empty_threshold"><property name="text"><string>Пропусков ≥ %:</string></property></widget></item>
+         <item>
+          <widget class="QComboBox" name="cmb_empty_threshold">
+           <property name="minimumSize"><size><width>70</width><height>0</height></size></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btn_drop_empty">
+           <property name="minimumSize"><size><width>170</width><height>34</height></size></property>
+           <property name="text"><string>Убрать пустые признаки</string></property>
+           <property name="toolTip"><string>Удалить столбцы, где доля пропусков не ниже порога. Галочки в таблице качества ограничивают набор признаков</string></property>
+          </widget>
+         </item>
          <item><spacer name="edaCleanSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item>
         </layout>
        </item>
@@ -203,7 +216,7 @@
            <property name="topMargin"><number>0</number></property>
            <property name="rightMargin"><number>8</number></property>
            <property name="bottomMargin"><number>0</number></property>
-           <item><widget class="QLabel" name="lbl_quality"><property name="text"><string>Качество данных (клик по строке — график справа)</string></property></widget></item>
+           <item><widget class="QLabel" name="lbl_quality"><property name="text"><string>Качество данных — галочки выбирают факторы для пропусков</string></property><property name="toolTip"><string>Клик по строке строит график справа</string></property></widget></item>
            <item>
             <widget class="QTableWidget" name="tbl_quality">
              <property name="minimumSize"><size><width>0</width><height>150</height></size></property>
@@ -298,7 +311,8 @@
              </item>
              <item>
               <widget class="QPushButton" name="btn_clean_factors">
-               <property name="text"><string>Убрать помеченные</string></property>
+               <property name="text"><string>Удалить выбранные</string></property>
+               <property name="toolTip"><string>Удалить из данных отмеченные галочкой «Вкл.» факторы. Действие можно отменить на вкладке ИАД</string></property>
               </widget>
              </item>
              <item><spacer name="factorsButtonsSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item>

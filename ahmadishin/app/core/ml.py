@@ -332,6 +332,7 @@ def variability(series: pd.Series) -> float | None:
 
 
 VARIANCE_THRESHOLDS = ("0", "0.001", "0.01", "0.05")
+MISSING_SHARE_THRESHOLDS = ("20", "30", "40", "50", "60", "70", "80", "90")
 
 
 def low_variability(df: pd.DataFrame, threshold: float = 0.0,
@@ -359,6 +360,34 @@ def drop_low_variability(df: pd.DataFrame, threshold: float = 0.0,
     """
     dropped = [name for name, _score in low_variability(df, threshold, skip)]
     return df.drop(columns=dropped, errors="ignore"), dropped
+
+
+def empty_columns(df: pd.DataFrame, threshold: float = 50.0,
+                  columns: list[str] | None = None,
+                  skip: list[str] | None = None) -> list[tuple[str, float]]:
+    """Столбцы, доля пропусков которых не ниже порога (в %).
+
+    Возвращает пары (имя, доля пропусков в %), по убыванию доли.
+    """
+    skipped = {str(c) for c in (skip or [])}
+    used = [c for c in (columns if columns is not None else df.columns)
+            if c in df.columns and str(c) not in skipped]
+    found = []
+    for col in used:
+        share = float(df[col].isna().mean() * 100.0)
+        if share >= threshold:
+            found.append((str(col), share))
+    return sorted(found, key=lambda item: -item[1])
+
+
+def drop_empty_columns(df: pd.DataFrame, threshold: float = 50.0,
+                       columns: list[str] | None = None,
+                       skip: list[str] | None = None
+                       ) -> tuple[pd.DataFrame, list[tuple[str, float]]]:
+    """Удаляет столбцы, в которых пропусков не меньше порога (в %)."""
+    dropped = empty_columns(df, threshold, columns, skip)
+    return df.drop(columns=[name for name, _share in dropped],
+                   errors="ignore"), dropped
 
 
 
@@ -505,8 +534,16 @@ def fill_missing(df: pd.DataFrame, how: str,
         before = len(out)
         # Целевая переменная в `skip` — её пропуски не должны удалять строки,
         # иначе «заполнение» выкинет наблюдения из-за самой цели.
-        out = out.dropna(subset=used)
-        return out, [f"Удалено строк с пропусками: {before - len(out)}"]
+        # Удаляются только строки, где есть пропуск в ВЫБРАННЫХ признаках;
+        # остальные столбцы (в т.ч. неотмеченные факторы) оставляют строку.
+        if not used:
+            return out, []
+        filled = out.dropna(subset=used)
+        removed = before - len(filled)
+        if not removed:
+            return out, []
+        return filled, [f"Удалено строк с пропусками в выбранных признаках "
+                        f"({len(used)}): {removed}"]
 
     for col in used:
         series = out[col]

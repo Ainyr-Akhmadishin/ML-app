@@ -145,6 +145,17 @@ QPushButton#danger {{
 }}
 QPushButton#danger:hover {{ background: #ffe4e6; }}
 
+QToolButton {{
+    background: #ffffff;
+    color: #1a2433;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-weight: 600;
+}}
+QToolButton:hover {{ background: #f1f5f9; }}
+QToolButton::menu-indicator {{ image: none; width: 0; }}
+
 QPushButton#step {{
     background: #ffffff;
     color: {ACCENT_DARK};

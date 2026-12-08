@@ -3,17 +3,19 @@ from __future__ import annotations
 import pandas as pd
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QBrush, QColor, QFont, QFontMetrics
-from PyQt5.QtWidgets import (QAbstractItemView, QHeaderView, QMessageBox, QSizePolicy,
-                             QTableWidget, QTableWidgetItem,
+from PyQt5.QtWidgets import (QAbstractItemView, QHeaderView, QMessageBox,
+                             QSizePolicy, QTableWidget, QTableWidgetItem,
                              QVBoxLayout, QWidget)
 
 from .core import plots
 from .core.ml import (auto_factors, compare_candidates,
                       correlations, describe, detect_kind,
-                      drop_high_corr, drop_low_variability, encode_factors,
+                      drop_high_corr, drop_low_variability, drop_empty_columns,
+                      encode_factors,
                       factor_importance, factor_profile, fill_missing,
                       high_corr_pairs, low_variability, quality_report,
-                      train_model, VARIANCE_THRESHOLDS)
+                      train_model, VARIANCE_THRESHOLDS,
+                      MISSING_SHARE_THRESHOLDS)
 from .core.plots import ANALYSIS_CHARTS
 from .theme import heading
 from .ui_loader import load_ui
@@ -119,6 +121,8 @@ class WorkPage(QWidget):
         self._factors_width = 0
         self._prep_history: list[pd.DataFrame] = []
         self._prep_log: list[str] = []
+        self._fill_selected: set[str] | None = None
+        self._loading_quality = False
 
         load_ui("work_page", self)
 
@@ -180,14 +184,18 @@ class WorkPage(QWidget):
         self.cmb_prep_threshold.setCurrentText("0.9")
         self.cmb_var_threshold.addItems(VARIANCE_THRESHOLDS)
         self.cmb_var_threshold.setCurrentText("0.01")
+        self.cmb_empty_threshold.addItems(MISSING_SHARE_THRESHOLDS)
+        self.cmb_empty_threshold.setCurrentText("50")
         self.btn_fill.setObjectName("secondary")
         self.btn_drop_corr.setObjectName("neutral")
         self.btn_drop_var.setObjectName("neutral")
+        self.btn_drop_empty.setObjectName("neutral")
         self.btn_prep_undo.setObjectName("ghost")
         self.btn_prep_undo.setEnabled(False)
         self.edaSplitter.setStretchFactor(0, 1)
         self.edaSplitter.setStretchFactor(1, 1)
         self.edaSplitter.setSizes([650, 570])
+        self.edaLeft.setMaximumWidth(660)
         self.edaLayout.setStretch(3, 1)
         self.factorsSplitter.setSizes([900, 520])
         self.modelSplitter.setSizes([560, 720])
@@ -212,6 +220,7 @@ class WorkPage(QWidget):
         self.btn_fill.clicked.connect(self.apply_fill)
         self.btn_drop_corr.clicked.connect(self.apply_drop_corr)
         self.btn_drop_var.clicked.connect(self.apply_drop_var)
+        self.btn_drop_empty.clicked.connect(self.apply_drop_empty)
         self.btn_prep_undo.clicked.connect(self.undo_prep)
 
         self.btn_numeric.clicked.connect(lambda: self._check_by_kind("Числовой"))
@@ -343,29 +352,35 @@ class WorkPage(QWidget):
         self.tbl_eval_hypotheses.itemChanged.connect(
             self._on_eval_hypothesis_changed)
         _set_headers(self.tbl_quality,
-                     ["Признак", "Тип", "Проп.", "r",
+                     ["✓", "Признак", "Тип", "Проп.", "r",
                       "Изменчивость", "Проблема"])
-        self.tbl_quality.horizontalHeaderItem(2).setToolTip(
-            "Пропусков: штук и %. Клик — матрица пропусков")
+        self.tbl_quality.horizontalHeaderItem(0).setToolTip(
+            "Отметьте факторы для обработки пропусков; клик по заголовку — выбрать/снять все")
         self.tbl_quality.horizontalHeaderItem(3).setToolTip(
-            "Корреляция Пирсона с целевой переменной. Клик — график связи")
+            "Пропусков: штук и %. Клик — матрица пропусков")
         self.tbl_quality.horizontalHeaderItem(4).setToolTip(
-            "0 — постоянный, 1 — максимальный разброс")
+            "Корреляция Пирсона с целевой переменной. Клик — график связи")
         self.tbl_quality.horizontalHeaderItem(5).setToolTip(
+            "0 — постоянный, 1 — максимальный разброс")
+        self.tbl_quality.horizontalHeaderItem(6).setToolTip(
             "Найденные проблемы. Клик — график по проблеме")
         quality_header = self.tbl_quality.horizontalHeader()
         quality_header.setSectionResizeMode(QHeaderView.Interactive)
-        quality_header.setSectionResizeMode(5, QHeaderView.Stretch)
-        quality_header.setMinimumSectionSize(38)
+        quality_header.setSectionResizeMode(6, QHeaderView.Stretch)
+        quality_header.setMinimumSectionSize(34)
         quality_header.setStretchLastSection(False)
-        self.tbl_quality.setColumnWidth(0, 142)
-        self.tbl_quality.setColumnWidth(1, 56)
-        self.tbl_quality.setColumnWidth(2, 100)
-        self.tbl_quality.setColumnWidth(3, 66)
-        self.tbl_quality.setColumnWidth(4, 140)
+        quality_header.sectionClicked.connect(self._on_quality_header_clicked)
+        self.tbl_quality.setColumnWidth(0, 34)
+        self.tbl_quality.setColumnWidth(1, 126)
+        self.tbl_quality.setColumnWidth(2, 50)
+        self.tbl_quality.setColumnWidth(3, 96)
+        self.tbl_quality.setColumnWidth(4, 66)
+        self.tbl_quality.setColumnWidth(5, 136)
         self.tbl_quality.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.tbl_quality.setMaximumWidth(680)
         self.tbl_quality.verticalHeader().setDefaultSectionSize(28)
         self.tbl_quality.cellClicked.connect(self._on_quality_row_clicked)
+        self.tbl_quality.itemChanged.connect(self._on_quality_check_changed)
         _set_headers(self.tbl_weights, ["Фактор", "Коэффициент", "Вклад, %", "Ранг"])
         weights_head = self.tbl_weights.horizontalHeader()
         weights_head.setSectionResizeMode(QHeaderView.Interactive)
@@ -407,6 +422,7 @@ class WorkPage(QWidget):
             self._cv_results = []
             self._prep_history = []
             self._prep_log = []
+            self._fill_selected = None
             self._fill_candidates_table()
             self._fill_candidates_chart()
             self.modelStack.setCurrentWidget(self.page_train)
@@ -479,8 +495,17 @@ class WorkPage(QWidget):
 
     def _fill_quality_table(self, report: pd.DataFrame) -> None:
         table = self.tbl_quality
+        self._loading_quality = True
         table.setRowCount(len(report))
         for r in range(len(report)):
+            name = str(report.iat[r, 0])
+            check = QTableWidgetItem("")
+            check.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled
+                           | Qt.ItemIsSelectable)
+            checked = (self._fill_selected is None
+                       or name in self._fill_selected)
+            check.setCheckState(Qt.Checked if checked else Qt.Unchecked)
+            table.setItem(r, 0, check)
             for c in range(len(report.columns)):
                 value = report.iat[r, c]
                 text = TYPE_SHORT.get(str(value), str(value)) if c == 1 else str(value)
@@ -490,7 +515,53 @@ class WorkPage(QWidget):
                 elif c == 4 and "удалить" in str(value):
                     item.setForeground(QBrush(QColor("#b45309")))
                 item.setToolTip(str(value))
-                table.setItem(r, c, item)
+                table.setItem(r, c + 1, item)
+        self._loading_quality = False
+
+    def _on_quality_header_clicked(self, section: int) -> None:
+        """Клик по заголовку «✓» отмечает или снимает все факторы."""
+        if section != 0:
+            return
+        total = self.tbl_quality.rowCount()
+        if not total:
+            return
+        target = False
+        for r in range(total):
+            item = self.tbl_quality.item(r, 0)
+            if item is not None and item.checkState() != Qt.Checked:
+                target = True
+                break
+        state = Qt.Checked if target else Qt.Unchecked
+        self._loading_quality = True
+        try:
+            for r in range(total):
+                item = self.tbl_quality.item(r, 0)
+                if item is not None:
+                    item.setCheckState(state)
+        finally:
+            self._loading_quality = False
+        self._fill_selected = None
+        if not target:
+            self._fill_selected = set()
+
+    def _on_quality_check_changed(self, item: QTableWidgetItem) -> None:
+        if self._loading_quality or item.column() != 0:
+            return
+        checked = [self.tbl_quality.item(r, 1).text()
+                   for r in range(self.tbl_quality.rowCount())
+                   if self.tbl_quality.item(r, 0).checkState() == Qt.Checked]
+        total = self.tbl_quality.rowCount()
+        self._fill_selected = None if len(checked) == total else set(checked)
+
+    def _quality_selected_columns(self) -> list[str] | None:
+        """None — все факторы, иначе отмеченные в таблице качества."""
+        total = self.tbl_quality.rowCount()
+        if not total:
+            return None
+        checked = [self.tbl_quality.item(r, 1).text()
+                   for r in range(total)
+                   if self.tbl_quality.item(r, 0).checkState() == Qt.Checked]
+        return None if len(checked) == total else checked
 
     def _prep_threshold(self) -> float:
         try:
@@ -539,7 +610,9 @@ class WorkPage(QWidget):
         """
         if self.state.df is None or not 0 <= row < self.tbl_quality.rowCount():
             return
-        name_item = self.tbl_quality.item(row, 0)
+        if column == 0:
+            return
+        name_item = self.tbl_quality.item(row, 1)
         if name_item is None:
             return
         col = name_item.text()
@@ -547,12 +620,12 @@ class WorkPage(QWidget):
             return
         df = self.state.df
         try:
-            if column == 2:
+            if column == 3:
                 data, title = plots.missing_map(df), "Матрица пропусков"
-            elif column == 3:
+            elif column == 4:
                 data, title = self._corr_chart(df, col)
-            elif column == 5:
-                problem = self.tbl_quality.item(row, 5)
+            elif column == 6:
+                problem = self.tbl_quality.item(row, 6)
                 text = problem.text() if problem is not None else ""
                 checks = []
                 if "пропуски" in text:
@@ -630,8 +703,18 @@ class WorkPage(QWidget):
             QMessageBox.warning(self, "Пропуски", "Сначала загрузите данные.")
             return
         how = self.cmb_fill.currentText()
+        columns = self._quality_selected_columns()
+        if columns == []:
+            QMessageBox.warning(self, "Пропуски",
+                                "Выберите хотя бы один фактор.")
+            return
+        if how.startswith("Удалить строки"):
+            message = self._confirm_row_drop(columns)
+            if message is None:
+                return
         self._push_prep_state()
-        filled, log = fill_missing(df, how, skip=[self.state.target])
+        filled, log = fill_missing(df, how, columns=columns,
+                                   skip=[self.state.target])
         if not log:
             self._prep_history.pop()
             QMessageBox.information(self, "Пропуски", "Пропусков нет — "
@@ -645,6 +728,41 @@ class WorkPage(QWidget):
         self._prep_log = []
         self._apply_prep_result(
             filled, f"Пропуски обработаны ({how}):\n" + "\n".join(log[:12]))
+
+    def _confirm_row_drop(self, columns: list[str] | None) -> str | None:
+        """Подтверждение удаления строк: describes отмеченные признаки.
+
+        Возвращает текст для журнала или None, если пользователь отказался.
+        """
+        df = self.state.df
+        if df is None or df.empty:
+            return None
+        scope = columns is not None
+        used = [c for c in (columns if scope else _clean_factors(
+            df.columns, self.state.target)) if c in df.columns]
+        if not used:
+            return None
+        rows = len(df)
+        dropped = int(df[used].isna().any(axis=1).sum())
+        names = ", ".join(used[:6]) + (" …" if len(used) > 6 else "")
+        scope_text = ("только по отмеченным признакам" if scope
+                      else "по всем признакам (ничего не отмечено)")
+        text = (f"Удалить строки с пропусками {scope_text}?\n\n"
+                f"Признаков: {len(used)} ({names}).\n"
+                f"Будет удалено строк: {dropped} из {rows} "
+                f"(останется {rows - dropped}).")
+        if not dropped:
+            return (f"Удаления не будет: в выбранных признаках нет пропусков "
+                    f"({len(used)} шт.).")
+        if rows - dropped == 0:
+            QMessageBox.warning(self, "Пропуски",
+                                "Все строки содержат пропуски в выбранных "
+                                "признаках — действие отменено.")
+            return None
+        answer = QMessageBox.question(self, "Удаление строк", text,
+                                      QMessageBox.Yes | QMessageBox.No,
+                                      QMessageBox.No)
+        return text if answer == QMessageBox.Yes else None
 
     def apply_drop_corr(self) -> None:
         df = self.state.df
@@ -682,6 +800,44 @@ class WorkPage(QWidget):
                      f"(изменчивость < {threshold:g}):\n"
                      + ", ".join(dropped[:15])
                      + (" …" if len(dropped) > 15 else ""))
+
+    def apply_drop_empty(self) -> None:
+        """Удаляет столбцы, доля пропусков в которых не ниже порога.
+
+        Галочки в таблице качества ограничивают набор признаков; цель
+        и ничего не отмеченное (все галочки) сегментируют как «все».
+        """
+        df = self.state.df
+        if df is None or df.empty:
+            QMessageBox.warning(self, "Пустые признаки", "Сначала загрузите данные.")
+            return
+        try:
+            threshold = float(self.cmb_empty_threshold.currentText())
+        except ValueError:
+            threshold = 50.0
+        columns = self._quality_selected_columns()
+        if columns == []:
+            QMessageBox.warning(self, "Пустые признаки",
+                                "Выберите хотя бы один фактор.")
+            return
+        # Независимо от галочек, столбец, полностью состоящий из пропусков,
+        # удаляем всегда — он бесполезен.
+        target = self.state.target
+        cleaned, dropped = drop_empty_columns(
+            df, threshold, columns=columns, skip=[target] if target else [])
+        if not dropped:
+            QMessageBox.information(
+                self, "Пустые признаки",
+                f"Столбцов с пропусками ≥ {threshold:g} % нет.")
+            return
+        self._push_prep_state()
+        self._prep_log = []
+        names = ", ".join(f"{name} ({share:.0f} %)" for name, share in dropped[:15])
+        if len(dropped) > 15:
+            names += " …"
+        self._apply_prep_result(
+            cleaned, f"Удалено пустых столбцов: {len(dropped)} "
+                     f"(пропусков ≥ {threshold:g} %):\n{names}")
 
     def undo_prep(self) -> None:
         if not self._prep_history:
@@ -1086,13 +1242,36 @@ class WorkPage(QWidget):
                 check.setCheckState(Qt.Checked)
 
     def _clean_flagged(self) -> None:
+        """Удаляет факторы, отмеченные галочкой «Вкл.».
+
+        Действие обратимо через «Отменить» на вкладке ИАД.
+        """
+        df = self.state.df
+        if df is None or df.empty:
+            QMessageBox.warning(self, "Удалить выбранные",
+                                "Сначала загрузите данные.")
+            return
         if self.chk_auto_factors.isChecked():
             self.chk_auto_factors.setChecked(False)
-        for r in range(self.tbl_factors.rowCount()):
-            status = self.tbl_factors.item(r, STATUS_COL)
-            check = self.tbl_factors.item(r, FACTOR_CHECKS)
-            if status is not None and status.text() and check is not None:
-                check.setCheckState(Qt.Unchecked)
+        target = self.state.target
+        chosen = [c for c in self._selected_factors()
+                  if c in df.columns and c != target]
+        if not chosen:
+            QMessageBox.information(self, "Удалить выбранные",
+                                    "Ни один фактор не отмечен — удалять нечего.")
+            return
+        names = ", ".join(chosen[:20]) + (" …" if len(chosen) > 20 else "")
+        answer = QMessageBox.question(
+            self, "Удалить выбранные",
+            f"Удалить из данных отмеченных столбцов: {len(chosen)}?\n\n{names}",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes:
+            return
+        self._push_prep_state()
+        cleaned = df.drop(columns=chosen, errors="ignore")
+        self._prep_log = []
+        self._apply_prep_result(
+            cleaned, f"Удалено отмеченных столбцов: {len(chosen)}:\n{names}")
 
     def _clear_factors(self) -> None:
         if self.chk_auto_factors.isChecked():
