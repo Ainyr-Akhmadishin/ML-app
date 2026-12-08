@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-ACCENT = "#2563eb"
-ACCENT_DARK = "#1d4ed8"
-ACCENT_SOFT = "#dbeafe"
-ACCENT_BORDER = "#bfdbfe"
+ACCENT = "#7c3aed"
+ACCENT_DARK = "#6d28d9"
+ACCENT_SOFT = "#ede9fe"
+ACCENT_BORDER = "#ddd6fe"
 
 VIOLET = "#7c3aed"
 VIOLET_SOFT = "#ede9fe"
@@ -39,7 +39,7 @@ QLabel#section {{
 /* ---------- цветные «пилюли» ---------- */
 QLabel#chip {{
     background: {ACCENT_SOFT};
-    color: #1e40af;
+    color: #5b21b6;
     border: 1px solid {ACCENT_BORDER};
     border-radius: 13px;
     padding: 5px 14px;
@@ -110,7 +110,7 @@ QPushButton {{
     font-weight: 600;
 }}
 QPushButton:hover {{ background: {ACCENT_DARK}; }}
-QPushButton:pressed {{ background: #1e40af; }}
+QPushButton:pressed {{ background: #6d28d9; }}
 QPushButton:disabled {{ background: #dbe2ee; color: #9aa6b8; }}
 
 QPushButton#secondary {{
@@ -129,6 +129,21 @@ QPushButton#ghost {{
     border: 1px solid {ACCENT_BORDER};
 }}
 QPushButton#ghost:hover {{ background: {ACCENT_SOFT}; }}
+
+QPushButton#neutral {{
+    background: #ffffff;
+    color: #1a2433;
+    border: 1px solid #cbd5e1;
+}}
+QPushButton#neutral:hover {{ background: #f1f5f9; }}
+QPushButton#neutral:disabled {{ color: #9aa6b8; border-color: #e2e8f0; }}
+
+QPushButton#danger {{
+    background: #fff1f2;
+    color: #b91c1c;
+    border: 1px solid #fecdd3;
+}}
+QPushButton#danger:hover {{ background: #ffe4e6; }}
 
 QPushButton#step {{
     background: #ffffff;
@@ -184,14 +199,14 @@ QTableWidget {{
     alternate-background-color: #f7faff;
 }}
 QHeaderView::section {{
-    background: #e8efff;
-    color: #3730a3;
+    background: #f1ecfe;
+    color: #5b21b6;
     border: none;
-    border-bottom: 1px solid #d8e3f8;
+    border-bottom: 1px solid #ddd6fe;
     padding: 7px 9px;
     font-weight: 600;
 }}
-QTableCornerButton::section {{ background: #e8efff; border: none; }}
+QTableCornerButton::section {{ background: #f1ecfe; border: none; }}
 
 /* ---------- вкладки ---------- */
 QTabWidget::pane {{

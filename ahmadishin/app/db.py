@@ -48,7 +48,19 @@ CREATE TABLE IF NOT EXISTS hypothesis (
     corr        REAL,
     p_value     REAL,
     significant INTEGER,
-    conclusion  TEXT
+    conclusion  TEXT,
+    kind        TEXT,
+    change_type TEXT,
+    change_from TEXT,
+    change_to   TEXT,
+    metric      TEXT,
+    exp_dir     TEXT,
+    exp_value   REAL,
+    exp_unit    TEXT,
+    baseline    REAL,
+    result      REAL,
+    delta       REAL,
+    verdict     TEXT
 );
 
 CREATE TABLE IF NOT EXISTS model (
@@ -127,6 +139,18 @@ class Database:
                            ("n_boot", "INTEGER"), ("conf", "REAL")):
             if name not in columns:
                 con.execute(f"ALTER TABLE metric_value ADD COLUMN {name} {kind}")
+
+        columns = {row[1] for row in
+                   con.execute("PRAGMA table_info(hypothesis)").fetchall()}
+        for name, kind in (("kind", "TEXT"), ("change_type", "TEXT"),
+                           ("change_from", "TEXT"), ("change_to", "TEXT"),
+                           ("metric", "TEXT"), ("exp_dir", "TEXT"),
+                           ("exp_value", "REAL"), ("exp_unit", "TEXT"),
+                           ("baseline", "REAL"), ("result", "REAL"),
+                           ("delta", "REAL"), ("verdict", "TEXT")):
+            if name not in columns:
+                con.execute(f"ALTER TABLE hypothesis ADD COLUMN {name} {kind}")
+        con.execute("UPDATE hypothesis SET kind='stat' WHERE kind IS NULL")
         con.commit()
 
     def _connect(self) -> sqlite3.Connection:
@@ -184,13 +208,12 @@ class Database:
             row = cur.fetchone()
             return int(row[0]) if row else None
 
-    def save_hypothesis(self, task_id: int, factor: str, target: str, dep_kind: str,
-                        criterion: str, formulation: str) -> int:
+    def save_hypothesis(self, task_id: int, obj: str, formulation: str) -> int:
         with self._connect() as con:
             cur = con.execute(
-                "INSERT INTO hypothesis (task_id, factor, target, dep_kind, criterion,"
-                " formulation) VALUES (?,?,?,?,?,?)",
-                (task_id, factor, target, dep_kind, criterion, formulation),
+                "INSERT INTO hypothesis (task_id, kind, change_type, change_to,"
+                " formulation) VALUES (?,?,?,?,?)",
+                (task_id, "experiment", "Своя гипотеза", obj, formulation),
             )
             return int(cur.lastrowid)
 
@@ -213,6 +236,11 @@ class Database:
                 (factor, target, dep_kind, criterion, formulation, hypothesis_id),
             )
 
+    def set_hypothesis_verdict(self, hypothesis_id: int, verdict: str) -> None:
+        with self._connect() as con:
+            con.execute("UPDATE hypothesis SET verdict=? WHERE id=?",
+                        (verdict, hypothesis_id))
+
     def delete_hypothesis(self, hypothesis_id: int) -> None:
         with self._connect() as con:
             con.execute("DELETE FROM hypothesis WHERE id=?", (hypothesis_id,))
@@ -220,9 +248,10 @@ class Database:
     def list_hypotheses(self, task_id: int) -> list[dict]:
         with self._connect() as con:
             cur = con.execute(
-                "SELECT id, factor, target, dep_kind, criterion, formulation, corr,"
-                " p_value, significant, conclusion FROM hypothesis"
-                " WHERE task_id=? ORDER BY id", (task_id,),
+                "SELECT id, kind, change_type, change_from, change_to, metric,"
+                " exp_dir, exp_value, exp_unit, formulation, baseline, result,"
+                " delta, verdict FROM hypothesis"
+                " WHERE task_id=? AND kind='experiment' ORDER BY id", (task_id,),
             )
             columns = [d[0] for d in cur.description]
             return [dict(zip(columns, row)) for row in cur.fetchall()]

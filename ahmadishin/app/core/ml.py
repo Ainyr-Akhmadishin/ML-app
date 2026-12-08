@@ -1,12 +1,13 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 from scipy import stats
-from sklearn.linear_model import Lasso, LinearRegression, Ridge
+from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.model_selection import KFold, train_test_split
 from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
+from sklearn.tree import DecisionTreeRegressor
 
 MIN_CORR = 0.1
 MIN_OMEGA = 0.02
@@ -138,9 +139,22 @@ SCALERS = {
 
 ALGORITHMS = {
     "Линейная регрессия": LinearRegression,
-    "Ridge": Ridge,
-    "Lasso": Lasso,
+    "Дерево решений": DecisionTreeRegressor,
 }
+
+
+def tree_kwargs(params: dict | None) -> dict:
+    """Параметры остановки дерева; 0 означает «без ограничения»."""
+    if not params:
+        return {}
+    depth = int(params.get("max_depth", 0) or 0)
+    leaves = int(params.get("max_leaf_nodes", 0) or 0)
+    return {
+        "max_depth": None if depth <= 0 else depth,
+        "min_samples_split": max(2, int(params.get("min_samples_split", 2) or 2)),
+        "min_samples_leaf": max(1, int(params.get("min_samples_leaf", 1) or 1)),
+        "max_leaf_nodes": None if leaves <= 0 else leaves,
+    }
 
 
 def association_strength(series: pd.Series, y: pd.Series,
@@ -255,6 +269,315 @@ def factor_profile(df: pd.DataFrame, target: str, columns: list[str],
                                        "r с целью", "ω²", "Статус", "Дубль", "r дубля"])
 
 
+def numeric_candidate(series: pd.Series, threshold: float = 0.9) -> pd.Series | None:
+    """Числовой ряд, если большая часть значений приводится к числу.
+
+    Текст «1 234,5» тоже распознаётся: убираем пробелы, запятую меняем
+    на точку. Если числом является меньше `threshold` непустых значений
+    (например, колонка с «Unknown»), возвращаем None — это категория.
+    """
+    filled = int(series.notna().sum())
+    if not filled:
+        return None
+    if pd.api.types.is_numeric_dtype(series):
+        return series.astype(float)
+    direct = pd.to_numeric(series, errors="coerce")
+    if int(direct.notna().sum()) / filled >= threshold:
+        return direct
+    text = series.astype("string").str.strip()
+    text = text.str.replace("\u00a0", "", regex=False).str.replace(" ", "", regex=False)
+    text = text.str.replace(",", ".", regex=False)
+    alt = pd.to_numeric(text, errors="coerce")
+    if int(alt.notna().sum()) / filled >= threshold:
+        return alt
+    return None
+
+
+def variability(series: pd.Series) -> float | None:
+    """Изменчивость признака на шкале 0…1 (None — значений нет).
+
+    Числовые: 4·var/(max−min)² — доля разброса относительно диапазона.
+    Категориальные: нормированная примесь Джини (1−Σpᵢ²)·k/(k−1).
+    Для двух категорий обе формулы совпадают, поэтому порог общий.
+    """
+    values = series.dropna()
+    if values.empty:
+        return None
+
+    numeric = numeric_candidate(series)
+    # Категорией считаем только столбец, где КАЖДОЕ непустое значение —
+    # число, иначе текст («Unknown») молча превратится в NaN.
+    is_numeric = numeric is not None and (
+        pd.api.types.is_numeric_dtype(series)
+        or pd.to_numeric(values, errors="coerce").notna().all())
+
+    if is_numeric:
+        numbers = numeric.dropna().astype(float)
+        if numbers.empty or numbers.nunique() <= 1:
+            return 0.0
+        span = float(numbers.max() - numbers.min())
+        if span <= 0:
+            return 0.0
+        score = 4.0 * float(numbers.var(ddof=0)) / (span ** 2)
+        return max(0.0, min(1.0, score))
+
+    counts = values.astype(str).value_counts()
+    total = float(counts.sum())
+    k = int(len(counts))
+    if k <= 1:
+        return 0.0
+    shares = counts.to_numpy(dtype=float) / total
+    gini = 1.0 - float((shares ** 2).sum())
+    return max(0.0, min(1.0, gini * k / (k - 1)))
+
+
+VARIANCE_THRESHOLDS = ("0", "0.001", "0.01", "0.05")
+
+
+def low_variability(df: pd.DataFrame, threshold: float = 0.0,
+                    skip: list[str] | None = None) -> list[tuple[str, float | None]]:
+    """Столбцы с изменчивостью ниже порога (по возрастанию значения)."""
+    skipped = {str(c) for c in (skip or [])}
+    found = []
+    for col in df.columns:
+        if str(col) in skipped:
+            continue
+        score = variability(df[col])
+        if score is None:
+            found.append((str(col), None))
+        elif score < threshold or (threshold <= 0 and score <= 0):
+            found.append((str(col), score))
+    return sorted(found, key=lambda item: -1.0 if item[1] is None else item[1])
+
+
+def drop_low_variability(df: pd.DataFrame, threshold: float = 0.0,
+                         skip: list[str] | None = None
+                         ) -> tuple[pd.DataFrame, list[str]]:
+    """Удаляет столбцы с изменчивостью ниже порога.
+
+    При пороге 0 остаются только постоянные и полностью пустые столбцы.
+    """
+    dropped = [name for name, _score in low_variability(df, threshold, skip)]
+    return df.drop(columns=dropped, errors="ignore"), dropped
+
+
+
+def high_corr_pairs(df: pd.DataFrame, threshold: float = 0.9,
+                    columns: list[str] | None = None) -> pd.DataFrame:
+    """Пары числовых столбцов с |r| не ниже порога."""
+    fields = ["Признак A", "Признак B", "r"]
+    numeric = {}
+    for col in (columns or df.columns):
+        if col not in df.columns:
+            continue
+        values = numeric_candidate(df[col])
+        if values is not None:
+            numeric[str(col)] = values.astype(float)
+    names = list(numeric)
+    if len(names) < 2:
+        return pd.DataFrame(columns=fields)
+    corr = pd.DataFrame(numeric).corr().abs()
+    rows = []
+    for i, left in enumerate(names):
+        for right in names[i + 1:]:
+            value = corr.loc[left, right]
+            if not pd.isna(value) and value >= threshold:
+                rows.append({"Признак A": left, "Признак B": right,
+                             "r": round(float(value), 4)})
+    if not rows:
+        return pd.DataFrame(columns=fields)
+    return pd.DataFrame(rows, columns=fields).sort_values(
+        "r", ascending=False).reset_index(drop=True)
+
+
+def duplicate_losers(df: pd.DataFrame, threshold: float = 0.9,
+                     target: str = "") -> dict[str, str]:
+    """Какие столбцы будут удалены при «Убрать дубли» и на что они похожи.
+
+    Логика та же, что в drop_high_corr: из пары остаётся столбец сильнее
+    связанный с целью (или сама цель).
+    """
+    pairs = high_corr_pairs(df, threshold)
+    if target in df.columns:
+        y = pd.to_numeric(df[target], errors="coerce")
+    else:
+        y = None
+
+    def strength(name: str) -> float:
+        if y is None:
+            return 0.0
+        values = numeric_candidate(df[name])
+        if values is None:
+            return 0.0
+        pair = pd.concat([values, y], axis=1).dropna()
+        if len(pair) < 3 or pair.iloc[:, 0].nunique() < 2:
+            return 0.0
+        value = pair.iloc[:, 0].corr(pair.iloc[:, 1])
+        return 0.0 if pd.isna(value) else abs(float(value))
+
+    removed: set[str] = set()
+    losers: dict[str, str] = {}
+    for _, row in pairs.iterrows():
+        left, right = row["Признак A"], row["Признак B"]
+        if left in removed or right in removed:
+            continue
+        if left == target:
+            loser, winner = right, left
+        elif right == target:
+            loser, winner = left, right
+        else:
+            keep_left = strength(left) >= strength(right)
+            loser, winner = (right, left) if keep_left else (left, right)
+        removed.add(loser)
+        losers[loser] = winner
+    return losers
+
+
+def quality_report(df: pd.DataFrame, threshold: float = 0.9,
+                   target: str = "",
+                   var_threshold: float = 0.0) -> pd.DataFrame:
+    """Сводка проблем по каждому столбцу: пропуски, изменчивость, дубли."""
+    pairs = high_corr_pairs(df, threshold)
+    partner: dict[str, str] = {}
+    pair_r: dict[str, float] = {}
+    for _, row in pairs.iterrows():
+        partner.setdefault(row["Признак A"], row["Признак B"])
+        partner.setdefault(row["Признак B"], row["Признак A"])
+        pair_r.setdefault(row["Признак A"], float(row["r"]))
+        pair_r.setdefault(row["Признак B"], float(row["r"]))
+    losers = duplicate_losers(df, threshold, target)
+
+    rows = []
+    total = max(1, len(df))
+    for col in df.columns:
+        name = str(col)
+        series = df[col]
+        missing = int(series.isna().sum())
+        numeric = numeric_candidate(series)
+        score = variability(series)
+
+        if score is None:
+            spread = "— все значения пусты"
+        elif score < var_threshold or (var_threshold <= 0 and score <= 0):
+            spread = f"{score:.3f} → удалить"
+        elif score < 0.001:
+            spread = f"{score:.3f} постоянный"
+        elif score < 0.05:
+            spread = f"{score:.3f} мало меняется"
+        else:
+            spread = f"{score:.3f} меняется"
+
+        problems = []
+        if missing:
+            note = ""
+            if target and name == str(target):
+                note = " — целевая, не заполняется"
+            problems.append(f"пропуски: {missing}{note}")
+        if name in partner:
+            link = f"дублирует «{partner[name]}», r = {pair_r[name]:.2f}"
+            problems.append(link + (" — будет удалён" if name in losers
+                                    else " — останется"))
+
+        rows.append({
+            "Признак": name,
+            "Тип": "Числовой" if numeric is not None else "Категориальный",
+            "Пропуски": (f"{missing} · {missing / total * 100:.0f}%"
+                         if missing else "0"),
+            "Уник": int(series.nunique(dropna=True)),
+            "Изменчивость": spread,
+            "Проблема": "; ".join(problems) if problems else "—",
+        })
+    return pd.DataFrame(rows, columns=["Признак", "Тип", "Пропуски",
+                                       "Уник", "Изменчивость", "Проблема"])
+
+
+def fill_missing(df: pd.DataFrame, how: str,
+                 columns: list[str] | None = None,
+                 skip: list[str] | None = None) -> tuple[pd.DataFrame, list[str]]:
+    """Заполняет пропуски выбранной стратегией. Возвращает данные и журнал."""
+    out = df.copy()
+    skip_set = {str(c) for c in (skip or [])}
+    used = [c for c in (columns or out.columns)
+            if c in out.columns and str(c) not in skip_set]
+    log: list[str] = []
+
+    if how.startswith("Удалить строки"):
+        before = len(out)
+        # Целевая переменная в `skip` — её пропуски не должны удалять строки,
+        # иначе «заполнение» выкинет наблюдения из-за самой цели.
+        out = out.dropna(subset=used)
+        return out, [f"Удалено строк с пропусками: {before - len(out)}"]
+
+    for col in used:
+        series = out[col]
+        missing = int(series.isna().sum())
+        if not missing:
+            continue
+        # Числовым считаем только столбец, где КАЖДОЕ непустое значение —
+        # число. Смесь чисел и текста («Unknown») остаётся категорией,
+        # чтобы текст не превратился молча в медиану.
+        filled_values = series.dropna()
+        numeric = None
+        if pd.api.types.is_numeric_dtype(series):
+            numeric = series.astype(float)
+        elif len(filled_values) and pd.to_numeric(
+                filled_values, errors="coerce").notna().all():
+            numeric = pd.to_numeric(series, errors="coerce")
+
+        strategy = how
+        if how == "Авто (медиана / мода)":
+            strategy = "Медиана" if numeric is not None else "Отдельная категория"
+        if strategy in ("Среднее", "Медиана") and numeric is None:
+            strategy = "Мода"
+
+        if strategy == "Среднее":
+            value = float(numeric.mean())
+            out[col] = numeric.fillna(value)
+            log.append(f"{col}: {missing} → среднее {value:.4g}")
+        elif strategy == "Медиана":
+            value = float(numeric.median())
+            out[col] = numeric.fillna(value)
+            log.append(f"{col}: {missing} → медиана {value:.4g}")
+        elif strategy == "Ноль":
+            if numeric is not None:
+                out[col] = numeric.fillna(0.0)
+                log.append(f"{col}: {missing} → 0")
+            else:
+                out[col] = series.astype("string").fillna("0").astype(object)
+                log.append(f"{col}: {missing} → категория «0»")
+        elif strategy == "Мода":
+            modes = series.mode(dropna=True)
+            value = modes.iloc[0] if len(modes) else "пропуск"
+            out[col] = series.where(series.notna(), value)
+            log.append(f"{col}: {missing} → мода «{value}»")
+        else:  # Отдельная категория
+            if numeric is not None:
+                value = float(numeric.median())
+                out[col] = numeric.fillna(value)
+                log.append(f"{col}: {missing} → медиана {value:.4g}")
+            else:
+                out[col] = series.astype("string").fillna("пропуск").astype(object)
+                log.append(f"{col}: {missing} → категория «пропуск»")
+
+    skipped = [c for c in (skip or []) if c in out.columns]
+    if skipped:
+        left = int(out[skipped].isna().sum().sum())
+        if left:
+            log.append(f"целевая переменная не заполняется — пропусков в ней: {left}")
+    return out, log
+
+
+def drop_high_corr(df: pd.DataFrame, threshold: float = 0.9,
+                   target: str = "") -> tuple[pd.DataFrame, list[str]]:
+    """Удаляет по одному столбцу из каждой сильно коррелирующей пары.
+
+    При заданной цели оставляем тот столбец, который сильнее связан с ней.
+    """
+    losers = duplicate_losers(df, threshold, target)
+    dropped = list(losers)
+    return df.drop(columns=dropped, errors="ignore"), dropped
+
+
 def auto_factors(df: pd.DataFrame, target: str, factors: list[str],
                  corr_threshold: float = 0.9) -> list[str]:
     """Автоподбор факторов, связанных с целью.
@@ -277,8 +600,9 @@ def auto_factors(df: pd.DataFrame, target: str, factors: list[str],
     return kept
 
 
-def factor_importance(coefs: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
-    """Суммарный вклад коэффициентов по исходным факторам.
+def factor_importance(coefs: pd.DataFrame, columns: list[str],
+                      signed: bool = True) -> pd.DataFrame:
+    """Суммарный вклад коэффициентов или важности по исходным факторам.
 
     После One-Hot и Target один фактор даёт десятки колонок
     (brand_name_Shiseido, brand_name_X, ...). Если считать вклад по ним,
@@ -328,6 +652,8 @@ def factor_importance(coefs: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
          grouped["Плюс"] == 0],
         ["не влияет", "повышает", "снижает"],
         default="по-разному")
+    if not signed:
+        grouped["Направление"] = "—"
     grouped = grouped.sort_values("Вклад, %", ascending=False)
     return grouped[fields].reset_index(drop=True)
 
@@ -436,7 +762,8 @@ def _encode(df: pd.DataFrame, factors: list[str], categorical: list[str],
 
 def _fit_pipeline(frames: dict[str, pd.DataFrame], y_train: pd.Series,
                   factors: list[str], categorical: list[str], encoder: str,
-                  scaler_name: str, algo: str, alpha: float):
+                  scaler_name: str, algo: str,
+                  tree_params: dict | None = None):
     """Кодирует все части по статистикам train, масштабирует и обучает модель."""
     X_train_enc, means, fallback, cats = _encode(frames["train"], factors, categorical,
                                                  encoder, y_train)
@@ -465,7 +792,7 @@ def _fit_pipeline(frames: dict[str, pd.DataFrame], y_train: pd.Series,
             matrices[name] = scaler.transform(matrices[name])
 
     algo_cls = ALGORITHMS.get(algo, LinearRegression)
-    kwargs = {"alpha": alpha} if algo in ("Ridge", "Lasso") else {}
+    kwargs = tree_kwargs(tree_params) if algo == "Дерево решений" else {}
     model = algo_cls(**kwargs)
     model.fit(matrices["train"], y_train.to_numpy(dtype=float))
     return model, keep, matrices
@@ -535,76 +862,98 @@ def split_parts(df: pd.DataFrame, target: str, factors: list[str],
 
 
 def compare_candidates(df: pd.DataFrame, target: str, factors: list[str],
-                       candidates: list[dict], folds: int = 5) -> list[dict]:
-    """k-fold сравнение кандидатов на train+val — тест в оценке не участвует.
+                       candidates: list[dict], folds: int = 5,
+                       strategy: str = "k-fold") -> list[dict]:
+    """Сравнение кандидатов на train+val — тест в оценке не участвует.
 
-    Каждый кандидат задаёт свои параметры: алгоритм, alpha, кодирование,
-    масштабирование, доли разбивки и random_state.
+    strategy="k-fold" — k-кратная кросс-валидация на train+val;
+    strategy="hold-out" — обучение на train, проверка на отложенной валидации.
     """
     if not factors:
         raise ValueError("Не выбрано ни одного фактора.")
     if not candidates:
         raise ValueError("Не задано ни одного кандидата.")
-    if folds < 2:
+    if strategy == "k-fold" and folds < 2:
         raise ValueError("Число фолдов должно быть не меньше 2.")
 
     results = []
     for candidate in candidates:
         algo = candidate["algo"]
-        alpha = float(candidate.get("alpha", 1.0))
         encoder = candidate.get("encoder", "One-Hot")
+        tree_params = candidate.get("tree")
         scaler_name = candidate.get("scaler", "StandardScaler")
         seed = int(candidate.get("seed", 42))
         train_share = float(candidate.get("train_share", 0.7))
         val_share = float(candidate.get("val_share", 0.15))
 
         parts = split_parts(df, target, factors, train_share, val_share, seed)
-        frames = [parts["train"][0]]
-        labels = [parts["train"][1]]
-        if "val" in parts:
-            frames.append(parts["val"][0])
-            labels.append(parts["val"][1])
-        data = pd.concat(frames)
-        y_all = pd.concat(labels)
-        if len(data) < folds * 2:
-            raise ValueError(f"«{algo}»: для {folds} фолдов нужно минимум "
-                             f"{folds * 2} объектов, доступно {len(data)}.")
-
         categorical = [c for c in factors if detect_kind(df[c]) != "Числовой"]
-        splitter = KFold(n_splits=folds, shuffle=True, random_state=seed)
-        rows: list[dict[str, float]] = []
-        for train_idx, test_idx in splitter.split(data):
-            model, _keep, matrices = _fit_pipeline(
-                {"train": data.iloc[train_idx], "test": data.iloc[test_idx]},
-                y_all.iloc[train_idx], factors, categorical, encoder, scaler_name,
-                algo, alpha,
-            )
-            pred = model.predict(matrices["test"])
-            rows.append(_metrics(y_all.iloc[test_idx].to_numpy(dtype=float), pred))
 
-        summary = {}
-        for metric in ("MAE", "MSE", "R²"):
-            values = np.array([row[metric] for row in rows], dtype=float)
-            summary[metric] = (float(values.mean()), float(values.std(ddof=1)))
+        if strategy == "hold-out":
+            if "val" not in parts:
+                raise ValueError("Для hold-out задайте долю валидации больше 0.")
+            x_train, y_train = parts["train"]
+            x_val, y_val = parts["val"]
+            model, _keep, matrices = _fit_pipeline(
+                {"train": x_train, "val": x_val}, y_train, factors, categorical,
+                encoder, scaler_name, algo, tree_params,
+            )
+            pred = model.predict(matrices["val"])
+            row = _metrics(y_val.to_numpy(dtype=float), pred)
+            summary = {metric: (float(row[metric]), 0.0)
+                       for metric in ("MAE", "MSE", "R²")}
+            rows = [row]
+            n_cv = int(len(x_val))
+            used_folds = 1
+        else:
+            frames = [parts["train"][0]]
+            labels = [parts["train"][1]]
+            if "val" in parts:
+                frames.append(parts["val"][0])
+                labels.append(parts["val"][1])
+            data = pd.concat(frames)
+            y_all = pd.concat(labels)
+            if len(data) < folds * 2:
+                raise ValueError(f"«{algo}»: для {folds} фолдов нужно минимум "
+                                 f"{folds * 2} объектов, доступно {len(data)}.")
+
+            splitter = KFold(n_splits=folds, shuffle=True, random_state=seed)
+            rows = []
+            for train_idx, test_idx in splitter.split(data):
+                model, _keep, matrices = _fit_pipeline(
+                    {"train": data.iloc[train_idx], "test": data.iloc[test_idx]},
+                    y_all.iloc[train_idx], factors, categorical, encoder, scaler_name,
+                    algo, tree_params,
+                )
+                pred = model.predict(matrices["test"])
+                rows.append(_metrics(y_all.iloc[test_idx].to_numpy(dtype=float), pred))
+
+            summary = {}
+            for metric in ("MAE", "MSE", "R²"):
+                values = np.array([row[metric] for row in rows], dtype=float)
+                summary[metric] = (float(values.mean()), float(values.std(ddof=1)))
+            n_cv = int(len(data))
+            used_folds = folds
+
         results.append({
-            "algo": algo, "alpha": alpha, "encoder": encoder, "scaler": scaler_name,
+            "algo": algo, "encoder": encoder, "scaler": scaler_name,
+            "tree": tree_params, "strategy": strategy,
             "seed": seed, "train_share": train_share, "val_share": val_share,
-            "folds": folds, "n_cv": int(len(data)), "metrics": summary,
+            "folds": used_folds, "n_cv": n_cv, "metrics": summary,
             "per_fold": rows,
         })
     return results
 
 
 def train_model(df: pd.DataFrame, target: str, factors: list[str], algo: str, scaler_name: str,
-                encoder: str, train_share: float, val_share: float, seed: int,
-                alpha: float = 1.0) -> dict:
-    """Обучение регрессии: сплит, кодирование, масштабирование, коэффициенты, метрики."""
+                encoder: str, train_share: float, val_share: float,
+                seed: int, tree_params: dict | None = None) -> dict:
+    """Обучение регрессии: сплит, кодирование, масштабирование, вклады, метрики."""
     if not factors:
         raise ValueError("Не выбрано ни одного фактора.")
     if not 0 < train_share < 1:
         raise ValueError("Доля train должна быть между 0 и 1.")
 
-    y_all = pd.to_numeric(df[target], errors="coerce")
     categorical = [c for c in factors if detect_kind(df[c]) != "Числовой"]
 
     parts = split_parts(df, target, factors, train_share, val_share, seed)
@@ -616,7 +965,7 @@ def train_model(df: pd.DataFrame, target: str, factors: list[str], algo: str, sc
     if X_val is not None:
         frames["val"] = X_val
     model, keep, matrices = _fit_pipeline(frames, y_train, factors, categorical, encoder,
-                                          scaler_name, algo, alpha)
+                                          scaler_name, algo, tree_params)
 
     y_np = {"train": y_train.to_numpy(dtype=float),
             "test": y_test.to_numpy(dtype=float)}
@@ -626,10 +975,10 @@ def train_model(df: pd.DataFrame, target: str, factors: list[str], algo: str, sc
     metrics = {part: _metrics(y_true, model.predict(matrices[part]))
                for part, y_true in y_np.items()}
 
-    coefs = pd.DataFrame({
-        "Фактор": keep,
-        "Коэффициент": np.ravel(np.asarray(model.coef_, dtype=float)),
-    })
+    is_tree = hasattr(model, "feature_importances_")
+    values = (np.asarray(model.feature_importances_, dtype=float) if is_tree
+              else np.ravel(np.asarray(model.coef_, dtype=float)))
+    coefs = pd.DataFrame({"Фактор": keep, "Коэффициент": values})
     total = coefs["Коэффициент"].abs().sum() or 1.0
     coefs["Вклад, %"] = (coefs["Коэффициент"].abs() / total * 100).round(2)
     coefs = coefs.reindex(coefs["Коэффициент"].abs().sort_values(ascending=False).index)
@@ -641,9 +990,11 @@ def train_model(df: pd.DataFrame, target: str, factors: list[str], algo: str, sc
 
     return {
         "algo": algo,
+        "is_tree": is_tree,
+        "tree": tree_params,
         "scaler": scaler_name,
         "encoder": encoder,
-        "intercept": float(model.intercept_),
+        "intercept": 0.0 if is_tree else float(model.intercept_),
         "n_factors": len(keep),
         "n_source": len(factors),
         "split": (int(len(matrices["train"])),

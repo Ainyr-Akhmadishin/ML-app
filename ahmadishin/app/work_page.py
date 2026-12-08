@@ -8,22 +8,25 @@ from PyQt5.QtWidgets import (QAbstractItemView, QHeaderView, QMessageBox, QSizeP
                              QVBoxLayout, QWidget)
 
 from .core import plots
-from .core.ml import (auto_factors, check_factor, compare_candidates,
-                      correlations, describe, detect_kind, encode_factors,
-                      factor_importance, factor_profile, suggest_criterion,
-                      train_model, validate_pair)
+from .core.ml import (auto_factors, compare_candidates,
+                      correlations, describe, detect_kind,
+                      drop_high_corr, drop_low_variability, encode_factors,
+                      factor_importance, factor_profile, fill_missing,
+                      high_corr_pairs, low_variability, quality_report,
+                      train_model, VARIANCE_THRESHOLDS)
 from .core.plots import ANALYSIS_CHARTS
 from .theme import heading
 from .ui_loader import load_ui
 from .widgets.gallery import PlotGallery
 
-ALGOS = ("Линейная регрессия", "Ridge", "Lasso")
+ALGOS = ("Линейная регрессия", "Дерево решений")
+CV_STRATEGIES = ("k-fold", "hold-out")
 SCALERS = ("StandardScaler", "MinMaxScaler", "RobustScaler", "Без масштабирования")
 ENCODERS = ("One-Hot", "Ordinal", "Target", "Бинарное")
 CORR_THRESHOLDS = ("0.7", "0.8", "0.9", "0.95")
-DEP_KINDS = ("Положительная", "Отрицательная", "Не определена")
-CRITERIA = ("Корреляция Пирсона", "Критерий Стьюдента", "Критерий Фишера")
-ALPHA = 0.05
+FILL_STRATEGIES = ("Авто (медиана / мода)", "Среднее", "Медиана", "Ноль",
+                   "Мода", "Отдельная категория",
+                   "Удалить строки с пропусками")
 METRICS = ("MAE", "MSE", "R²")
 STRONG_SHARE = 10.0
 WEAK_SHARE = 1.0
@@ -99,6 +102,7 @@ class WorkPage(QWidget):
         self.state = state
         self.on_back = on_back
         self._hypotheses: list[dict] = []
+        self._loading_hypotheses = False
         self._model_result: dict | None = None
         self._loading_factors = False
         self._factors_loaded = False
@@ -113,6 +117,8 @@ class WorkPage(QWidget):
         self._cv_results: list[dict] = []
         self._cv_width = 0
         self._factors_width = 0
+        self._prep_history: list[pd.DataFrame] = []
+        self._prep_log: list[str] = []
 
         load_ui("work_page", self)
 
@@ -123,9 +129,10 @@ class WorkPage(QWidget):
                             (self.chip_missing, "chipAmber")):
             chip.setObjectName(style)
 
-        for label in (self.lbl_dataset_table, self.lbl_dataset_stats, self.lbl_corr,
+        for label in (self.lbl_dataset_table, self.lbl_dataset_stats,
+                      self.lbl_quality,
                       self.lbl_factors_table, self.lbl_hypothesis_new,
-                      self.lbl_hypothesis_list, self.lbl_hypothesis_conclusion,
+                      self.lbl_hypothesis_list,
                       self.lbl_equation, self.lbl_weights,
                       self.lbl_model_params, self.lbl_metrics, self.lbl_compare,
                       self.lbl_cv_title, self.lbl_cv_params, self.lbl_cv_hint,
@@ -133,19 +140,27 @@ class WorkPage(QWidget):
             label.setObjectName("section")
             label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.lbl_cv_hint.setObjectName("hint")
+        self.lbl_prep_log.setObjectName("hint")
+        self.lbl_prep_log.setMinimumHeight(30)
 
         for card in (self.box_model_params, self.box_metrics, self.box_compare,
                      self.box_cv_params):
             card.setObjectName("card")
         self.box_model_params.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         self.box_cv_params.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        for card in (self.box_metrics, self.box_compare):
+            card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+            card.setMaximumHeight(240)
 
         self.btn_back.setObjectName("ghost")
         self.btn_build_all.setObjectName("secondary")
-        self.btn_numeric.setObjectName("secondary")
-        self.btn_categorical.setObjectName("secondary")
+        self.btn_numeric.setObjectName("neutral")
+        self.btn_categorical.setObjectName("neutral")
         self.btn_clear_factors.setObjectName("ghost")
-        self.btn_check_hypothesis.setObjectName("secondary")
+        self.btn_clean_factors.setObjectName("danger")
+        self.btn_undo_encode.setObjectName("ghost")
+        self.btn_save_factors.setObjectName("secondary")
+        self.btn_delete_hypothesis.setObjectName("danger")
         self.btn_save_model.setObjectName("secondary")
         self.btn_cv_mode.setObjectName("secondary")
         self.btn_cv_add.setObjectName("secondary")
@@ -160,17 +175,31 @@ class WorkPage(QWidget):
         self.eval_gallery = self._attach_gallery(self.evalGalleryHost)
         self.interp_gallery = self._attach_gallery(self.interpGalleryHost)
 
-        self.edaSplitter.setStretchFactor(0, 2)
-        self.edaSplitter.setStretchFactor(1, 3)
-        self.edaSplitter.setSizes([420, 860])
+        self.cmb_fill.addItems(FILL_STRATEGIES)
+        self.cmb_prep_threshold.addItems(CORR_THRESHOLDS)
+        self.cmb_prep_threshold.setCurrentText("0.9")
+        self.cmb_var_threshold.addItems(VARIANCE_THRESHOLDS)
+        self.cmb_var_threshold.setCurrentText("0.01")
+        self.btn_fill.setObjectName("secondary")
+        self.btn_drop_corr.setObjectName("neutral")
+        self.btn_drop_var.setObjectName("neutral")
+        self.btn_prep_undo.setObjectName("ghost")
+        self.btn_prep_undo.setEnabled(False)
+        self.edaSplitter.setStretchFactor(0, 1)
+        self.edaSplitter.setStretchFactor(1, 1)
+        self.edaSplitter.setSizes([650, 570])
+        self.edaLayout.setStretch(3, 1)
         self.factorsSplitter.setSizes([900, 520])
-        self.modelSplitter.setSizes([480, 800])
+        self.modelSplitter.setSizes([560, 720])
         self.cvSplitter.setSizes([220, 520])
-        self.interpSplitter.setSizes([500, 780])
+        self.interpSplitter.setSizes([640, 620])
+        self.evalSplitter.setStretchFactor(0, 1)
+        self.evalSplitter.setStretchFactor(1, 1)
+        self.evalSplitter.setSizes([620, 620])
 
         self.datasetLayout.setStretch(2, 3)
         self.datasetLayout.setStretch(4, 2)
-        self.evalLayout.setStretch(3, 1)
+        self.evalLayout.setStretch(2, 1)
 
         for key, label, _needs_target in ANALYSIS_CHARTS:
             self.cmb_chart.addItem(label, key)
@@ -180,6 +209,10 @@ class WorkPage(QWidget):
         self.btn_back.clicked.connect(self.on_back)
         self.btn_build.clicked.connect(self.build_chart)
         self.btn_build_all.clicked.connect(self.build_all_for_feature)
+        self.btn_fill.clicked.connect(self.apply_fill)
+        self.btn_drop_corr.clicked.connect(self.apply_drop_corr)
+        self.btn_drop_var.clicked.connect(self.apply_drop_var)
+        self.btn_prep_undo.clicked.connect(self.undo_prep)
 
         self.btn_numeric.clicked.connect(lambda: self._check_by_kind("Числовой"))
         self.btn_categorical.clicked.connect(lambda: self._check_by_kind("Категориальный"))
@@ -190,9 +223,12 @@ class WorkPage(QWidget):
         self.btn_save_factors.clicked.connect(self.save_factors)
         self.chk_auto_factors.toggled.connect(self._on_auto_toggled)
         self.cmb_f_corr.currentTextChanged.connect(self._on_threshold_changed)
+        self.cmb_prep_threshold.currentTextChanged.connect(
+            self._on_prep_options_changed)
+        self.cmb_var_threshold.currentTextChanged.connect(
+            self._on_prep_options_changed)
         self.tbl_factors.itemChanged.connect(self._on_factor_toggled)
         self.btn_add_hypothesis.clicked.connect(self.add_hypothesis)
-        self.btn_check_hypothesis.clicked.connect(self.check_hypothesis)
         self.btn_delete_hypothesis.clicked.connect(self.delete_hypothesis)
         self.btn_train.clicked.connect(self.train_model)
         self.btn_save_model.clicked.connect(self.save_model)
@@ -205,15 +241,10 @@ class WorkPage(QWidget):
         self.tbl_candidates.itemSelectionChanged.connect(self._on_candidate_selected)
         self.btn_load_model.clicked.connect(self.show_saved_model)
         self.cmb_interp_model.currentIndexChanged.connect(self.show_saved_model)
+        self.btn_group_chart.clicked.connect(self.build_group_chart)
         self.cmb_eval_model.currentIndexChanged.connect(self.show_eval_model)
         self.tbl_hypotheses.itemSelectionChanged.connect(self._on_hypothesis_selected)
-        self.cmb_h_factor.currentTextChanged.connect(self._on_factor_changed)
-        self.cmb_h_target.currentTextChanged.connect(self._on_form_context_changed)
         self.cmb_f_encoder.currentTextChanged.connect(self._sync_encoder_labels)
-        for combo, spin in ((self.cmb_algo, self.spn_alpha),
-                            (self.cmb_cv_algo, self.spn_cv_alpha)):
-            combo.currentTextChanged.connect(
-                lambda text, s=spin: s.setEnabled(text in ("Ridge", "Lasso")))
 
     @staticmethod
     def _attach_gallery(host) -> PlotGallery:
@@ -247,14 +278,35 @@ class WorkPage(QWidget):
         self.cmb_cv_algo.addItems(ALGOS)
         self.cmb_cv_scaler.addItems(SCALERS)
         self.cmb_cv_encoder.addItems(ENCODERS)
+        self.cmb_cv_strategy.addItems(CV_STRATEGIES)
         self.cmb_f_corr.addItems(CORR_THRESHOLDS)
         self.cmb_f_corr.setCurrentText("0.9")
         self._sync_encoder_labels()
-        self.spn_alpha.setEnabled(False)
-        self.spn_cv_alpha.setEnabled(False)
 
-        self.cmb_h_kind.addItems(DEP_KINDS)
-        self.cmb_h_criterion.addItems(CRITERIA)
+        self._tree_widgets = [
+            self.lbl_tree_depth, self.spn_tree_depth,
+            self.lbl_tree_split, self.spn_tree_split,
+            self.lbl_tree_leaf, self.spn_tree_leaf,
+            self.lbl_tree_leaves, self.spn_tree_leaves,
+        ]
+        self._cv_tree_widgets = [
+            self.lbl_cv_tree_depth, self.spn_cv_tree_depth,
+            self.lbl_cv_tree_split, self.spn_cv_tree_split,
+            self.lbl_cv_tree_leaf, self.spn_cv_tree_leaf,
+            self.lbl_cv_tree_leaves, self.spn_cv_tree_leaves,
+        ]
+        self.cmb_algo.currentTextChanged.connect(
+            lambda text: self._sync_tree_controls(text, self._tree_widgets))
+        self.cmb_cv_algo.currentTextChanged.connect(
+            lambda text: self._sync_tree_controls(text, self._cv_tree_widgets))
+        self.cmb_cv_strategy.currentTextChanged.connect(
+            self._sync_cv_strategy)
+        self._sync_tree_controls(self.cmb_algo.currentText(), self._tree_widgets)
+        self._sync_tree_controls(self.cmb_cv_algo.currentText(),
+                                 self._cv_tree_widgets)
+        self._sync_cv_strategy(self.cmb_cv_strategy.currentText())
+
+        self.lbl_h_object.setObjectName("section")
 
         _set_headers(self.tbl_factors, ["Признак", "Тип", "Проп., %", "Уник.",
                                         "Связь", "Статус", "Вкл."])
@@ -272,15 +324,61 @@ class WorkPage(QWidget):
         self.btn_undo_encode.setEnabled(False)
 
         _set_headers(self.tbl_hypotheses,
-                     ["Фактор", "Вид зависимости", "Критерий", "Статистика",
-                      "p-value", "Вывод"])
+                     ["Гипотеза", "Фактор / цель", "Статус"])
+        self.tbl_hypotheses.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        _set_headers(self.tbl_eval_hypotheses,
+                     ["Гипотеза", "Фактор / цель", "Да", "Нет"])
+        eval_head = self.tbl_eval_hypotheses.horizontalHeader()
+        eval_head.setSectionResizeMode(QHeaderView.Interactive)
+        eval_head.setSectionResizeMode(0, QHeaderView.Stretch)
+        self.tbl_eval_hypotheses.setColumnWidth(1, 150)
+        self.tbl_eval_hypotheses.setColumnWidth(2, 46)
+        self.tbl_eval_hypotheses.setColumnWidth(3, 46)
+        self.tbl_eval_hypotheses.horizontalHeaderItem(2).setToolTip(
+            "Гипотеза подтвердилась")
+        self.tbl_eval_hypotheses.horizontalHeaderItem(3).setToolTip(
+            "Гипотеза не подтвердилась")
+        self.tbl_eval_hypotheses.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarAlwaysOff)
+        self.tbl_eval_hypotheses.itemChanged.connect(
+            self._on_eval_hypothesis_changed)
+        _set_headers(self.tbl_quality,
+                     ["Признак", "Тип", "Проп.", "r",
+                      "Изменчивость", "Проблема"])
+        self.tbl_quality.horizontalHeaderItem(2).setToolTip(
+            "Пропусков: штук и %. Клик — матрица пропусков")
+        self.tbl_quality.horizontalHeaderItem(3).setToolTip(
+            "Корреляция Пирсона с целевой переменной. Клик — график связи")
+        self.tbl_quality.horizontalHeaderItem(4).setToolTip(
+            "0 — постоянный, 1 — максимальный разброс")
+        self.tbl_quality.horizontalHeaderItem(5).setToolTip(
+            "Найденные проблемы. Клик — график по проблеме")
+        quality_header = self.tbl_quality.horizontalHeader()
+        quality_header.setSectionResizeMode(QHeaderView.Interactive)
+        quality_header.setSectionResizeMode(5, QHeaderView.Stretch)
+        quality_header.setMinimumSectionSize(38)
+        quality_header.setStretchLastSection(False)
+        self.tbl_quality.setColumnWidth(0, 142)
+        self.tbl_quality.setColumnWidth(1, 56)
+        self.tbl_quality.setColumnWidth(2, 100)
+        self.tbl_quality.setColumnWidth(3, 66)
+        self.tbl_quality.setColumnWidth(4, 140)
+        self.tbl_quality.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.tbl_quality.verticalHeader().setDefaultSectionSize(28)
+        self.tbl_quality.cellClicked.connect(self._on_quality_row_clicked)
         _set_headers(self.tbl_weights, ["Фактор", "Коэффициент", "Вклад, %", "Ранг"])
+        weights_head = self.tbl_weights.horizontalHeader()
+        weights_head.setSectionResizeMode(QHeaderView.Interactive)
+        weights_head.setSectionResizeMode(0, QHeaderView.Stretch)
+        self.tbl_weights.setColumnWidth(1, 135)
+        self.tbl_weights.setColumnWidth(2, 100)
+        self.tbl_weights.setColumnWidth(3, 65)
         _set_headers(self.tbl_metrics, ["Метрика", "Train", "Валидация", "Test",
                                         "95 % ДИ (test)"])
         _set_headers(self.tbl_compare, ["Модель", "MAE", "MSE", "R²"])
         _set_headers(self.tbl_candidates,
-                     ["Название", "Алгоритм", "alpha", "Масштаб", "Кодирование",
-                      "train/val · k", "seed", "MAE", "MSE", "R²"])
+                     ["Название", "Алгоритм", "Масштаб", "Кодирование",
+                      "train/val · схема", "seed", "MAE", "MSE", "R²"])
         cand_header = self.tbl_candidates.horizontalHeader()
         cand_header.setSectionResizeMode(QHeaderView.Interactive)
         cand_header.setMinimumSectionSize(46)
@@ -289,8 +387,12 @@ class WorkPage(QWidget):
         self.tbl_candidates.setWordWrap(False)
         _set_headers(self.tbl_interp_weights,
                      ["Фактор", "Коэффициент", "Вклад, %", "Направление"])
-        _set_headers(self.tbl_model_compare,
-                     ["Модель", "Алгоритм", "Кодирование", "MAE", "MSE", "R²"])
+        interp_head = self.tbl_interp_weights.horizontalHeader()
+        interp_head.setSectionResizeMode(QHeaderView.Interactive)
+        interp_head.setSectionResizeMode(0, QHeaderView.Stretch)
+        self.tbl_interp_weights.setColumnWidth(1, 145)
+        self.tbl_interp_weights.setColumnWidth(2, 100)
+        self.tbl_interp_weights.setColumnWidth(3, 145)
 
     def refresh(self) -> None:
         if self.state.dataset_id != self._factors_dataset:
@@ -303,11 +405,14 @@ class WorkPage(QWidget):
             self._encoded_label = ""
             self._expanded_groups = set()
             self._cv_results = []
+            self._prep_history = []
+            self._prep_log = []
             self._fill_candidates_table()
             self._fill_candidates_chart()
             self.modelStack.setCurrentWidget(self.page_train)
         self.lbl_target.setText(f"Цель: {self.state.target or '—'}")
         self._refresh_dataset()
+        self._refresh_prep()
         self._refresh_eda()
         self._refresh_lists()
         self._refresh_encoded_label()
@@ -325,6 +430,275 @@ class WorkPage(QWidget):
         _fill_table(self.tbl_dataset, df.head(200))
         _fill_table(self.tbl_stats, describe(df))
 
+    def _refresh_prep(self, redraw: bool = True) -> None:
+        """Заполняет диагностическую таблицу подготовки данных."""
+        df = self.state.df
+        if df is None or df.empty:
+            self.tbl_quality.setRowCount(0)
+            return
+
+        report = quality_report(df, self._prep_threshold(), self.state.target,
+                                var_threshold=self._var_threshold())
+        report = report.drop(columns=["Уник"])
+        if self.state.target and self.state.target in df.columns:
+            factors = _clean_factors(df.columns, self.state.target)
+            corr = correlations(df, self.state.target, factors)
+            mapping = dict(zip(corr["Признак"],
+                               corr["Корреляция с целью"]))
+            values = pd.to_numeric(report["Признак"].map(mapping),
+                                   errors="coerce")
+            report.insert(3, "r с целью",
+                          ["—" if pd.isna(v) else f"{float(v):.3f}"
+                           for v in values])
+            report = (report.assign(_order=values.abs().fillna(-1.0))
+                            .sort_values("_order", ascending=False)
+                            .drop(columns="_order")
+                            .reset_index(drop=True))
+        else:
+            report.insert(3, "r с целью", "—")
+        self._fill_quality_table(report)
+
+        if redraw and len(df.columns) > 1:
+            try:
+                self.gallery.show_single(plots.missing_map(df),
+                                         "Матрица пропусков")
+            except Exception:
+                pass
+
+        self.btn_prep_undo.setEnabled(bool(self._prep_history))
+        problem_cols = int((report["Проблема"] != "—").sum()) if len(report) else 0
+        summary = (f"Проблемных столбцов: {problem_cols} из {len(report)}. "
+                   f"Пропусков всего: {int(df.isna().sum().sum())}.")
+        last = self._prep_text()
+        if last:
+            one_line = " ".join(last.split())
+            if len(one_line) > 180:
+                one_line = one_line[:177] + "…"
+            summary = f"{one_line}\n{summary}"
+        self.lbl_prep_log.setText(summary)
+
+    def _fill_quality_table(self, report: pd.DataFrame) -> None:
+        table = self.tbl_quality
+        table.setRowCount(len(report))
+        for r in range(len(report)):
+            for c in range(len(report.columns)):
+                value = report.iat[r, c]
+                text = TYPE_SHORT.get(str(value), str(value)) if c == 1 else str(value)
+                item = QTableWidgetItem(text)
+                if c == 5 and str(value) != "—":
+                    item.setForeground(QBrush(QColor("#b45309")))
+                elif c == 4 and "удалить" in str(value):
+                    item.setForeground(QBrush(QColor("#b45309")))
+                item.setToolTip(str(value))
+                table.setItem(r, c, item)
+
+    def _prep_threshold(self) -> float:
+        try:
+            return float(self.cmb_prep_threshold.currentText())
+        except ValueError:
+            return 0.9
+
+    def _var_threshold(self) -> float:
+        try:
+            return float(self.cmb_var_threshold.currentText())
+        except ValueError:
+            return 0.0
+
+    def _prep_text(self) -> str:
+        """Последнее действие — целиком, оно многострочное."""
+        return self._prep_log[-1] if self._prep_log else ""
+
+    def _on_prep_options_changed(self, *_args) -> None:
+        """Пороги меняют пометки «будет удалён» в отчёте."""
+        self._sync_threshold(self.cmb_prep_threshold)
+        if self.state.df is not None and not self.state.df.empty:
+            self._refresh_prep(redraw=False)
+
+    def _feature_chart(self, df: pd.DataFrame, col: str) -> tuple[bytes, str]:
+        """Распределение признака: гистограмма или частоты категорий."""
+        if detect_kind(df[col]) == "Категориальный":
+            return plots.count(df, col), f"Частоты категорий — {col}"
+        return plots.hist(df, col), f"Распределение — {col}"
+
+    def _corr_chart(self, df: pd.DataFrame, col: str) -> tuple[bytes, str]:
+        """Связь признака с целью: рассеяние или средние по категориям."""
+        target = self.state.target
+        if target and target in df.columns:
+            if detect_kind(df[col]) == "Категориальный":
+                return (plots.group_means(df, col, target),
+                        f"Среднее цели по категориям — {col}")
+            return (plots.scatter(df, col, target),
+                    f"Связь с целью — {col}")
+        return self._feature_chart(df, col)
+
+    def _on_quality_row_clicked(self, row: int, column: int) -> None:
+        """Клик по ячейке показывает подходящий к ней график справа.
+
+        «Проп.» — матрица пропусков, «r» — связь с целью,
+        «Проблема» — график по типу найденной проблемы.
+        """
+        if self.state.df is None or not 0 <= row < self.tbl_quality.rowCount():
+            return
+        name_item = self.tbl_quality.item(row, 0)
+        if name_item is None:
+            return
+        col = name_item.text()
+        if col not in self.state.df.columns:
+            return
+        df = self.state.df
+        try:
+            if column == 2:
+                data, title = plots.missing_map(df), "Матрица пропусков"
+            elif column == 3:
+                data, title = self._corr_chart(df, col)
+            elif column == 5:
+                problem = self.tbl_quality.item(row, 5)
+                text = problem.text() if problem is not None else ""
+                checks = []
+                if "пропуски" in text:
+                    checks.append((plots.missing_map(df), "Матрица пропусков"))
+                if "дублирует" in text:
+                    checks.append((plots.heatmap(df),
+                                   "Тепловая карта корреляций"))
+                if not checks:
+                    checks.append(self._feature_chart(df, col))
+                self.gallery.show_batch(checks)
+                return
+            else:
+                data, title = self._feature_chart(df, col)
+        except Exception as exc:
+            QMessageBox.warning(self, "График", str(exc))
+            return
+        self.gallery.show_single(data, title)
+
+    def _push_prep_state(self) -> None:
+        """Запоминает данные и состояние кодирования до действия."""
+        df = self.state.df
+        if df is None:
+            return
+        self._prep_history.append({
+            "df": df.copy(),
+            "groups": dict(self._encoded_groups),
+            "label": self._encoded_label,
+            "base_df": None if self._base_df is None else self._base_df.copy(),
+            "base_factors": list(self._base_factors),
+            "expanded": set(self._expanded_groups),
+            "factors": list(self.state.factors),
+        })
+        if len(self._prep_history) > 20:
+            self._prep_history.pop(0)
+
+    def _apply_prep_result(self, df: pd.DataFrame, message: str) -> None:
+        if self.state.target and self.state.target not in df.columns:
+            self._prep_history.pop()
+            QMessageBox.warning(self, "Подготовка данных",
+                                "Действие удалило целевую переменную — отменено.")
+            return
+        self.state.df = df.reset_index(drop=True)
+        self._prep_log.append(message)
+        # Факторы, которых больше нет, убираем из выбора.
+        columns = {str(c) for c in self.state.df.columns}
+        self.state.factors = [f for f in self.state.factors if f in columns]
+        self._factors_loaded = True
+        # Если данные уже были закодированы, сохраняем только те группы,
+        # столбцы которых остались. Откат кодирования возможен, лишь когда
+        # очистка не меняла строки и не трогала закодированные столбцы.
+        if self._encoded_groups:
+            groups = {src: [c for c in cols if c in columns]
+                      for src, cols in self._encoded_groups.items()}
+            self._encoded_groups = {src: cols for src, cols in groups.items() if cols}
+            base_ok = (self._base_df is not None
+                       and len(self._base_df) == len(self.state.df)
+                       and self._base_df.columns.isin(self.state.df.columns).all())
+            if not base_ok:
+                self._base_df = None
+                self._base_factors = []
+            self._expanded_groups = {g for g in self._expanded_groups
+                                     if g in self._encoded_groups}
+        else:
+            self._base_df = None
+            self._base_factors = []
+            self._encoded_groups = {}
+            self._encoded_label = ""
+            self._expanded_groups = set()
+        self.refresh()
+        QMessageBox.information(self, "Подготовка данных", message)
+
+    def apply_fill(self) -> None:
+        df = self.state.df
+        if df is None or df.empty:
+            QMessageBox.warning(self, "Пропуски", "Сначала загрузите данные.")
+            return
+        how = self.cmb_fill.currentText()
+        self._push_prep_state()
+        filled, log = fill_missing(df, how, skip=[self.state.target])
+        if not log:
+            self._prep_history.pop()
+            QMessageBox.information(self, "Пропуски", "Пропусков нет — "
+                                                      "обрабатывать нечего.")
+            return
+        if len(filled) == 0:
+            self._prep_history.pop()
+            QMessageBox.warning(self, "Пропуски",
+                                "Все строки содержат пропуски — действие отменено.")
+            return
+        self._prep_log = []
+        self._apply_prep_result(
+            filled, f"Пропуски обработаны ({how}):\n" + "\n".join(log[:12]))
+
+    def apply_drop_corr(self) -> None:
+        df = self.state.df
+        if df is None or df.empty:
+            return
+        threshold = self._prep_threshold()
+        pairs = high_corr_pairs(df, threshold)
+        if pairs.empty:
+            QMessageBox.information(self, "Дубли",
+                                    f"Пар с корреляцией ≥ {threshold:g} не найдено.")
+            return
+        self._push_prep_state()
+        cleaned, dropped = drop_high_corr(df, threshold, self.state.target)
+        self._prep_log = []
+        self._apply_prep_result(
+            cleaned, f"Удалено столбцов: {len(dropped)} (порог |r| ≥ "
+                     f"{threshold:g}):\n" + ", ".join(dropped))
+
+    def apply_drop_var(self) -> None:
+        df = self.state.df
+        if df is None or df.empty:
+            return
+        threshold = self._var_threshold()
+        weak = low_variability(df, threshold, [self.state.target])
+        if not weak:
+            QMessageBox.information(
+                self, "Изменчивость",
+                f"Столбцов с изменчивостью ниже {threshold:g} нет.")
+            return
+        self._push_prep_state()
+        cleaned, dropped = drop_low_variability(df, threshold, [self.state.target])
+        self._prep_log = []
+        self._apply_prep_result(
+            cleaned, f"Удалено мало меняющихся столбцов: {len(dropped)} "
+                     f"(изменчивость < {threshold:g}):\n"
+                     + ", ".join(dropped[:15])
+                     + (" …" if len(dropped) > 15 else ""))
+
+    def undo_prep(self) -> None:
+        if not self._prep_history:
+            return
+        snapshot = self._prep_history.pop()
+        self.state.df = snapshot["df"]
+        self._prep_log = self._prep_log[:-1]
+        self.state.factors = [f for f in snapshot["factors"]
+                              if f in self.state.df.columns]
+        self._factors_loaded = True
+        self._encoded_groups = dict(snapshot["groups"])
+        self._encoded_label = snapshot["label"]
+        self._base_df = snapshot["base_df"]
+        self._base_factors = list(snapshot["base_factors"])
+        self._expanded_groups = set(snapshot["expanded"])
+        self.refresh()
+
     def _refresh_eda(self) -> None:
         df = self.state.df
         if df is None or df.empty:
@@ -339,15 +713,6 @@ class WorkPage(QWidget):
             if idx >= 0:
                 self.cmb_feature.setCurrentIndex(idx)
         self.cmb_feature.blockSignals(False)
-
-        if self.state.target:
-            factors = _clean_factors(df.columns, self.state.target)
-            _fill_table(self.tbl_corr, correlations(df, self.state.target, factors))
-            self.tbl_corr.setHorizontalHeaderLabels(["Признак", "r"])
-            _fit_columns(self.tbl_corr)
-            self.lbl_corr.setToolTip("Коэффициент корреляции Пирсона с целевой переменной")
-        else:
-            _fill_table(self.tbl_corr, pd.DataFrame())
 
     def build_chart(self) -> None:
         col = self.cmb_feature.currentText()
@@ -386,11 +751,11 @@ class WorkPage(QWidget):
             return
         columns = [str(c) for c in df.columns]
 
-        factor_pool = _clean_factors(df.columns, self.state.target)
-
-        for combo, items in ((self.cmb_h_factor, factor_pool),
-                             (self.cmb_h_target, columns),
-                             (self.cmb_group_feature, columns)):
+        target = self.state.target
+        objects = ([target] if target else []) + [
+            c for c in columns if c != target]
+        for combo, items in ((self.cmb_group_feature, columns),
+                             (self.cmb_h_object, objects)):
             combo.blockSignals(True)
             current = combo.currentText()
             combo.clear()
@@ -401,11 +766,7 @@ class WorkPage(QWidget):
                     combo.setCurrentIndex(idx)
             combo.blockSignals(False)
 
-        target = self.state.target
         if target:
-            idx = self.cmb_h_target.findText(target)
-            if idx >= 0:
-                self.cmb_h_target.setCurrentIndex(idx)
             idx = self.cmb_group_feature.findText(target)
             if idx >= 0:
                 self.cmb_group_feature.setCurrentIndex(idx)
@@ -457,8 +818,8 @@ class WorkPage(QWidget):
         self._row_kinds = {}
         table = self.tbl_factors
         table.setRowCount(len(entries))
-        group_tint = QBrush(QColor("#e8efff"))
-        child_tint = QBrush(QColor("#f7faff"))
+        group_tint = QBrush(QColor("#f1ecfe"))
+        child_tint = QBrush(QColor("#faf7ff"))
 
         for r, (kind, name, source, row) in enumerate(entries):
             self._row_kinds[r] = (kind, source)
@@ -470,7 +831,7 @@ class WorkPage(QWidget):
                 font = QFont(head.font())
                 font.setBold(True)
                 head.setFont(font)
-                head.setForeground(QBrush(QColor("#3730a3")))
+                head.setForeground(QBrush(QColor("#5b21b6")))
                 head.setToolTip(f"{len(columns)} столбцов · нажмите, "
                                 f"чтобы развернуть или свернуть")
                 table.setItem(r, 0, head)
@@ -568,10 +929,42 @@ class WorkPage(QWidget):
         except ValueError:
             return 0.9
 
+    def _sync_threshold(self, source) -> None:
+        """Порог дублей общий для вкладок «Подготовка» и «Факторы»."""
+        value = source.currentText()
+        for combo in (self.cmb_f_corr, self.cmb_prep_threshold):
+            if combo is source or combo.currentText() == value:
+                continue
+            combo.blockSignals(True)
+            combo.setCurrentText(value)
+            combo.blockSignals(False)
+
     def _sync_encoder_labels(self) -> None:
         """Показывает, какое кодирование сейчас выбрано на вкладке «Факторы»."""
         self.lbl_m_encoder_hint.setText(
             f"«{self.cmb_f_encoder.currentText()}» — на вкладке «Факторы»")
+
+    @staticmethod
+    def _sync_tree_controls(algo: str, widgets: list) -> None:
+        """Параметры дерева видны только для дерева решений."""
+        show = algo == "Дерево решений"
+        for widget in widgets:
+            widget.setVisible(show)
+
+    def _sync_cv_strategy(self, strategy: str) -> None:
+        """Для hold-out число фолдов не используется."""
+        hold = strategy == "hold-out"
+        self.lbl_cv_folds.setVisible(not hold)
+        self.spn_cv_folds.setVisible(not hold)
+
+    @staticmethod
+    def _tree_params(depth, split, leaf, leaves) -> dict:
+        return {
+            "max_depth": int(depth.value()),
+            "min_samples_split": int(split.value()),
+            "min_samples_leaf": int(leaf.value()),
+            "max_leaf_nodes": int(leaves.value()),
+        }
 
     def _load_saved_factors(self, rows: list[str]) -> None:
         if self._factors_loaded or self.state.dataset_id is None:
@@ -590,8 +983,11 @@ class WorkPage(QWidget):
             self._fill_factors_table(self.state.df)
 
     def _on_threshold_changed(self, *_args) -> None:
+        self._sync_threshold(self.cmb_f_corr)
         if self.state.df is not None:
             self._fill_factors_table(self.state.df)
+            if not self.state.df.empty:
+                self._refresh_prep(redraw=False)
 
     def _on_factor_toggled(self, item: QTableWidgetItem) -> None:
         if self._loading_factors or item.column() != FACTOR_CHECKS:
@@ -795,73 +1191,34 @@ class WorkPage(QWidget):
         QMessageBox.information(self, "Факторы",
                                 f"Сохранено признаков: {len(chosen)}")
 
-    def _on_factor_changed(self, factor: str) -> None:
-        df = self.state.df
-        if df is None or not factor or factor not in df.columns:
-            return
-        self.cmb_h_criterion.blockSignals(True)
-        self.cmb_h_criterion.setCurrentText(suggest_criterion(df[factor]))
-        self.cmb_h_criterion.blockSignals(False)
-        self._on_form_context_changed()
-
-    def _on_form_context_changed(self, *_args) -> None:
-        self.ed_h_text.clear()
-        self.txt_hypothesis_conclusion.clear()
-
     def add_hypothesis(self) -> None:
-        record = self._add_from_form()
-        if record is None:
-            return
-        self._select_hypothesis(record)
-        self.txt_hypothesis_conclusion.setPlainText(record.get("conclusion") or "")
-
-    def _add_from_form(self) -> dict | None:
         state = self.state
         if not state.has_data:
-            return None
+            return
         if state.task_id is None:
-            QMessageBox.warning(self, "Гипотезы", "Сначала сохраните задачу на общей форме.")
-            return None
+            QMessageBox.warning(self, "Гипотезы",
+                                "Сначала сохраните задачу на общей форме.")
+            return
 
-        factor = self.cmb_h_factor.currentText()
-        target = self.cmb_h_target.currentText() or state.target
-        if not factor or not target:
-            QMessageBox.warning(self, "Гипотезы", "Выберите фактор и цель.")
-            return None
-
-        dep_kind = self.cmb_h_kind.currentText()
-        criterion = self.cmb_h_criterion.currentText()
-        try:
-            validate_pair(state.df, factor, criterion)
-        except ValueError as exc:
-            QMessageBox.warning(self, "Гипотезы", str(exc))
-            return None
-
-        formulation = self.ed_h_text.text().strip() or self._default_formulation(
-            factor, target, dep_kind)
+        obj = self.cmb_h_object.currentText().strip()
+        text = self.ed_h_text.text().strip()
+        if not obj or not text:
+            QMessageBox.warning(self, "Гипотезы",
+                                "Выберите фактор или цель и напишите гипотезу.")
+            return
 
         for record in self._hypotheses:
-            same = (record["factor"] == factor and record["target"] == target
-                    and record["criterion"] == criterion
-                    and record["formulation"] == formulation)
-            if same:
-                return record
+            if (record["change_to"] == obj
+                    and record["formulation"] == text):
+                self._select_hypothesis(record)
+                return
 
-        new_id = state.db.save_hypothesis(state.task_id, factor, target, dep_kind,
-                                          criterion, formulation)
+        new_id = state.db.save_hypothesis(state.task_id, obj, text)
         self._refresh_hypotheses()
         for record in self._hypotheses:
             if record["id"] == new_id:
-                return record
-        return None
-
-    @staticmethod
-    def _default_formulation(factor: str, target: str, dep_kind: str) -> str:
-        if dep_kind == "Положительная":
-            return f"Чем выше «{factor}», тем выше «{target}»"
-        if dep_kind == "Отрицательная":
-            return f"Чем выше «{factor}», тем ниже «{target}»"
-        return f"Признак «{factor}» связан с «{target}»"
+                self._select_hypothesis(record)
+                return
 
     def _current_hypothesis(self) -> dict | None:
         row = self.tbl_hypotheses.currentRow()
@@ -880,114 +1237,16 @@ class WorkPage(QWidget):
         record = self._current_hypothesis()
         if record is None:
             return
-        self._form_synced = True
-        self.cmb_h_factor.blockSignals(True)
-        self.cmb_h_target.blockSignals(True)
-        self.cmb_h_kind.blockSignals(True)
-        self.cmb_h_criterion.blockSignals(True)
-        self.cmb_h_factor.setCurrentText(record["factor"])
-        self.cmb_h_target.setCurrentText(record["target"])
-        self.cmb_h_kind.setCurrentText(record["dep_kind"] or DEP_KINDS[-1])
-        self.cmb_h_criterion.setCurrentText(record["criterion"] or CRITERIA[0])
-        for combo in (self.cmb_h_factor, self.cmb_h_target,
-                      self.cmb_h_kind, self.cmb_h_criterion):
-            combo.blockSignals(False)
+        self.cmb_h_object.blockSignals(True)
+        self.cmb_h_object.setCurrentText(record["change_to"] or "")
+        self.cmb_h_object.blockSignals(False)
         self.ed_h_text.setText(record["formulation"] or "")
-        self.txt_hypothesis_conclusion.setPlainText(record.get("conclusion") or "")
+        self.ed_h_text.setCursorPosition(0)
 
     def _select_hypothesis(self, record: dict) -> None:
         for r, item in enumerate(self._hypotheses):
             if item["id"] == record["id"]:
                 self.tbl_hypotheses.selectRow(r)
-
-    def _form_differs(self, record: dict) -> bool:
-        factor = self.cmb_h_factor.currentText()
-        target = self.cmb_h_target.currentText() or self.state.target
-        kind = self.cmb_h_kind.currentText()
-        criterion = self.cmb_h_criterion.currentText()
-        if (factor, target, kind, criterion) != (record["factor"], record["target"],
-                                                 record["dep_kind"], record["criterion"]):
-            return True
-        text = self.ed_h_text.text().strip()
-        return bool(text) and text != (record["formulation"] or "")
-
-    def _form_valid(self, record: dict) -> bool:
-        factor = self.cmb_h_factor.currentText()
-        criterion = self.cmb_h_criterion.currentText()
-        try:
-            validate_pair(self.state.df, factor, criterion)
-        except Exception:
-            return False
-        return True
-
-    def _apply_form(self, record: dict) -> None:
-        factor = self.cmb_h_factor.currentText()
-        target = self.cmb_h_target.currentText() or self.state.target
-        dep_kind = self.cmb_h_kind.currentText()
-        criterion = self.cmb_h_criterion.currentText()
-        text = self.ed_h_text.text().strip()
-        if not text or text == (record["formulation"] or ""):
-            text = self._default_formulation(factor, target, dep_kind)
-        self.state.db.update_hypothesis(record["id"], factor, target, dep_kind,
-                                        criterion, text)
-        self._refresh_hypotheses()
-        self._select_hypothesis(record)
-
-    def check_hypothesis(self) -> None:
-        record = self._current_hypothesis()
-        if record is not None and self._form_differs(record) and self._form_valid(record):
-            self._apply_form(record)
-            record = self._current_hypothesis()
-        if record is None:
-            record = self._add_from_form()
-        if record is None:
-            QMessageBox.information(self, "Гипотезы", "Выберите гипотезу в списке.")
-            return
-
-        try:
-            result = check_factor(self.state.df, record["factor"], record["target"],
-                                  record["criterion"])
-        except Exception as exc:
-            QMessageBox.warning(self, "Проверка гипотезы", str(exc))
-            return
-
-        significant = int(result["p_value"] < ALPHA)
-        conclusion = self._build_conclusion(record, result, significant)
-        self.state.db.set_hypothesis_result(record["id"], round(result["stat"], 4),
-                                            round(result["p_value"], 6),
-                                            significant, conclusion)
-        self._refresh_hypotheses()
-        self._select_hypothesis(record)
-        self.txt_hypothesis_conclusion.setPlainText(conclusion)
-
-    def _build_conclusion(self, record: dict, result: dict, significant: int) -> str:
-        p = result["p_value"]
-        parts = [f"{record['formulation']}."]
-        parts.append(f"Критерий: {record['criterion']}, статистика = {result['stat']:.4f}, "
-                     f"p-value = {p:.4f}.")
-
-        if significant:
-            parts.append(f"При α = {ALPHA} нулевую гипотезу отвергаем — связь значима.")
-        else:
-            parts.append(f"При α = {ALPHA} нулевую гипотезу не отвергаем — "
-                         "связь не значима.")
-
-        if record["criterion"] == "Корреляция Пирсона":
-            r = result["stat"]
-            strength = ("слабая" if abs(r) < 0.3 else
-                        "умеренная" if abs(r) < 0.7 else "сильная")
-            direction = "положительная" if r >= 0 else "отрицательная"
-            parts.append(f"Связь {direction}, по силе {strength} (|r| = {abs(r):.4f}).")
-
-            declared = record["dep_kind"]
-            if declared == "Положительная" and r < 0:
-                parts.append("Гипотеза о положительном направлении не подтвердилась.")
-            elif declared == "Отрицательная" and r > 0:
-                parts.append("Гипотеза об отрицательном направлении не подтвердилась.")
-        elif record["dep_kind"] != "Не определена" and significant:
-            parts.append(f"Заявленная зависимость ({record['dep_kind'].lower()}) "
-                         "подтверждается различием средних по категориям.")
-        return " ".join(parts)
 
     def delete_hypothesis(self) -> None:
         record = self._current_hypothesis()
@@ -995,25 +1254,69 @@ class WorkPage(QWidget):
             return
         self.state.db.delete_hypothesis(record["id"])
         self._refresh_hypotheses()
-        self.txt_hypothesis_conclusion.clear()
+        self.ed_h_text.clear()
 
     def _refresh_hypotheses(self) -> None:
         task_id = self.state.task_id
         self._hypotheses = self.state.db.list_hypotheses(task_id) if task_id else []
 
+        self._loading_hypotheses = True
         table = self.tbl_hypotheses
         table.setRowCount(len(self._hypotheses))
         for r, record in enumerate(self._hypotheses):
-            factor = QTableWidgetItem(record["factor"])
-            factor.setData(Qt.UserRole, record["id"])
-            table.setItem(r, 0, factor)
-            table.setItem(r, 1, QTableWidgetItem(record["dep_kind"] or ""))
-            table.setItem(r, 2, QTableWidgetItem(record["criterion"] or ""))
-            stat = record.get("corr")
-            p_value = record.get("p_value")
-            table.setItem(r, 3, QTableWidgetItem("—" if stat is None else f"{stat:.4f}"))
-            table.setItem(r, 4, QTableWidgetItem("—" if p_value is None else f"{p_value:.4f}"))
-            table.setItem(r, 5, QTableWidgetItem(record.get("conclusion") or "не проверена"))
+            title = QTableWidgetItem(record.get("formulation") or "")
+            title.setData(Qt.UserRole, record["id"])
+            title.setToolTip(record.get("formulation") or "")
+            table.setItem(r, 0, title)
+            table.setItem(r, 1, QTableWidgetItem(record.get("change_to") or ""))
+            table.setItem(r, 2,
+                          QTableWidgetItem(record.get("verdict") or "не проверена"))
+        self._fill_eval_hypotheses()
+        self._loading_hypotheses = False
+
+    def _fill_eval_hypotheses(self) -> None:
+        """Чек-лист гипотез на вкладке «Оценка»."""
+        table = self.tbl_eval_hypotheses
+        table.setRowCount(len(self._hypotheses))
+        for r, record in enumerate(self._hypotheses):
+            title = QTableWidgetItem(record.get("formulation") or "")
+            title.setData(Qt.UserRole, record["id"])
+            title.setToolTip(record.get("formulation") or "")
+            table.setItem(r, 0, title)
+            table.setItem(r, 1, QTableWidgetItem(record.get("change_to") or ""))
+            verdict = record.get("verdict") or ""
+            for column, value in ((2, "подтвердилась"),
+                                  (3, "не подтвердилась")):
+                cell = QTableWidgetItem("")
+                cell.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled
+                              | Qt.ItemIsSelectable)
+                cell.setCheckState(Qt.Checked if verdict == value
+                                   else Qt.Unchecked)
+                table.setItem(r, column, cell)
+
+    def _on_eval_hypothesis_changed(self, item: QTableWidgetItem) -> None:
+        if self._loading_hypotheses or item.column() not in (2, 3):
+            return
+        row = item.row()
+        if not 0 <= row < len(self._hypotheses):
+            return
+        record = self._hypotheses[row]
+        checked = item.checkState() == Qt.Checked
+        verdict = ""
+        if checked:
+            verdict = ("подтвердилась" if item.column() == 2
+                       else "не подтвердилась")
+            other = 3 if item.column() == 2 else 2
+            self._loading_hypotheses = True
+            other_item = self.tbl_eval_hypotheses.item(row, other)
+            if other_item is not None:
+                other_item.setCheckState(Qt.Unchecked)
+            self._loading_hypotheses = False
+        record["verdict"] = verdict
+        self.state.db.set_hypothesis_verdict(record["id"], verdict)
+        status = self.tbl_hypotheses.item(row, 2)
+        if status is not None:
+            status.setText(verdict or "не проверена")
 
     def _fill_metrics_table(self) -> None:
         self.lbl_metrics.setText("Метрики качества")
@@ -1058,7 +1361,9 @@ class WorkPage(QWidget):
                 train_share=self.spn_train.value(),
                 val_share=self.spn_val.value(),
                 seed=self.spn_seed.value(),
-                alpha=self.spn_alpha.value(),
+                tree_params=self._tree_params(
+                    self.spn_tree_depth, self.spn_tree_split,
+                    self.spn_tree_leaf, self.spn_tree_leaves),
             )
         except Exception as exc:
             QMessageBox.warning(self, "Модель", str(exc))
@@ -1073,7 +1378,13 @@ class WorkPage(QWidget):
             self.cmb_cv_algo.setCurrentText(self.cmb_algo.currentText())
             self.cmb_cv_scaler.setCurrentText(self.cmb_scaler.currentText())
             self.cmb_cv_encoder.setCurrentText(self.cmb_f_encoder.currentText())
-            self.spn_cv_alpha.setValue(self.spn_alpha.value())
+            tree = self._tree_params(
+                self.spn_tree_depth, self.spn_tree_split,
+                self.spn_tree_leaf, self.spn_tree_leaves)
+            self.spn_cv_tree_depth.setValue(tree["max_depth"])
+            self.spn_cv_tree_split.setValue(tree["min_samples_split"])
+            self.spn_cv_tree_leaf.setValue(tree["min_samples_leaf"])
+            self.spn_cv_tree_leaves.setValue(tree["max_leaf_nodes"])
             self.spn_cv_train.setValue(self.spn_train.value())
             self.spn_cv_val.setValue(self.spn_val.value())
             self.spn_cv_seed.setValue(self.spn_seed.value())
@@ -1088,12 +1399,14 @@ class WorkPage(QWidget):
         return {
             "name": self.ed_cv_name.text().strip(),
             "algo": self.cmb_cv_algo.currentText(),
-            "alpha": self.spn_cv_alpha.value(),
             "scaler": self.cmb_cv_scaler.currentText(),
             "encoder": self.cmb_cv_encoder.currentText(),
             "train_share": self.spn_cv_train.value(),
             "val_share": self.spn_cv_val.value(),
             "seed": self.spn_cv_seed.value(),
+            "tree": self._tree_params(
+                self.spn_cv_tree_depth, self.spn_cv_tree_split,
+                self.spn_cv_tree_leaf, self.spn_cv_tree_leaves),
         }
 
     def add_candidate(self) -> None:
@@ -1114,6 +1427,7 @@ class WorkPage(QWidget):
             result = compare_candidates(
                 state.df, state.target, factors, [config],
                 folds=self.spn_cv_folds.value(),
+                strategy=self.cmb_cv_strategy.currentText(),
             )[0]
         except Exception as exc:
             QMessageBox.warning(self, "Модель", str(exc))
@@ -1127,13 +1441,19 @@ class WorkPage(QWidget):
 
     @staticmethod
     def _short_label(item: dict) -> str:
-        """Короткая подпись кандидата: алгоритм, alpha, масштаб, кодирование."""
+        """Короткая подпись кандидата: алгоритм, масштаб, кодирование."""
         scaler = {"StandardScaler": "Std", "MinMaxScaler": "MinMax",
                   "RobustScaler": "Robust", "Без масштабирования": "без масшт."}.get(
                       item["scaler"], item["scaler"])
         parts = [item["algo"]]
-        if item["algo"] in ("Ridge", "Lasso"):
-            parts.append(f"α={item['alpha']:g}")
+        if item["algo"] == "Дерево решений":
+            tree = item.get("tree") or {}
+            depth = int(tree.get("max_depth", 0) or 0)
+            leaves = int(tree.get("max_leaf_nodes", 0) or 0)
+            if depth:
+                parts.append(f"глубина {depth}")
+            if leaves:
+                parts.append(f"листьев {leaves}")
         parts.extend((scaler, item["encoder"]))
         return " · ".join(parts)
 
@@ -1150,10 +1470,6 @@ class WorkPage(QWidget):
         self._fill_candidates_table()
         self._fill_candidates_chart()
 
-    @staticmethod
-    def _candidate_alpha(item: dict) -> str:
-        return "—" if item["algo"] == "Линейная регрессия" else f"{item['alpha']:g}"
-
     def _fill_candidates_table(self) -> None:
         table = self.tbl_candidates
         results = self._cv_results
@@ -1166,10 +1482,11 @@ class WorkPage(QWidget):
             cells = [
                 item.get("name", ""),
                 item["algo"],
-                self._candidate_alpha(item),
                 item["scaler"],
                 item["encoder"],
-                f"{item['train_share']:.2f}/{item['val_share']:.2f} · {item['folds']}",
+                (f"{item['train_share']:.2f}/{item['val_share']:.2f} · "
+                 + ("hold-out" if item.get("strategy") == "hold-out"
+                    else f"{item['folds']}-fold")),
                 str(item["seed"]),
                 *(f"{item['metrics'][m][0]:.4f}" for m in METRICS),
             ]
@@ -1222,9 +1539,9 @@ class WorkPage(QWidget):
                      for metric in METRICS}
         self.cv_gallery.show_single(
             plots.metrics_bar(names, values, intervals,
-                              f"Кандидаты ({results[0]['folds']}-fold, train+val)",
+                              "Кандидаты (train+val)",
                               figsize=(14.0, max(3.4, 0.30 * len(results) + 1.2))),
-            f"Сравнение кандидатов: {results[0]['folds']}-fold на train+val")
+            "Сравнение кандидатов на train+val")
 
     def _on_candidate_selected(self) -> None:
         self._sync_cv_controls()
@@ -1238,7 +1555,11 @@ class WorkPage(QWidget):
         self.cmb_algo.setCurrentText(item["algo"])
         self.cmb_scaler.setCurrentText(item["scaler"])
         self.cmb_f_encoder.setCurrentText(item["encoder"])
-        self.spn_alpha.setValue(item["alpha"])
+        tree = item.get("tree") or {}
+        self.spn_tree_depth.setValue(int(tree.get("max_depth", 0) or 0))
+        self.spn_tree_split.setValue(int(tree.get("min_samples_split", 2) or 2))
+        self.spn_tree_leaf.setValue(int(tree.get("min_samples_leaf", 1) or 1))
+        self.spn_tree_leaves.setValue(int(tree.get("max_leaf_nodes", 0) or 0))
         self.spn_train.setValue(item["train_share"])
         self.spn_val.setValue(item["val_share"])
         self.spn_seed.setValue(item["seed"])
@@ -1289,7 +1610,6 @@ class WorkPage(QWidget):
                     combo.setCurrentIndex(index)
             combo.blockSignals(False)
         self._fill_eval_compare(models)
-        self._fill_interp_compare(models)
         self.show_eval_model()
         self.show_saved_model()
         self._build_eval_charts()
@@ -1311,40 +1631,6 @@ class WorkPage(QWidget):
                 value = test.get(metric)
                 text = "—" if value is None else f"{float(value):.4f}"
                 table.setItem(r, c, QTableWidgetItem(text))
-
-    def _fill_interp_compare(self, models: list[dict]) -> None:
-        """Таблица сравнения сохранённых моделей на вкладке «Интерпретация»."""
-        table = self.tbl_model_compare
-        table.setRowCount(len(models))
-        for r, record in enumerate(models):
-            table.setItem(r, 0, QTableWidgetItem(record["name"] or ""))
-            table.setItem(r, 1, QTableWidgetItem(record["model_type"] or ""))
-            table.setItem(r, 2, QTableWidgetItem(record["encoder"] or ""))
-            test = self._part_metrics(self.state.db.load_model(record["id"]), "test")
-            for c, metric in enumerate(METRICS, start=3):
-                value = test.get(metric)
-                text = "—" if value is None else f"{float(value):.4f}"
-                table.setItem(r, c, QTableWidgetItem(text))
-        # Панель узкая: название тянется и обрезается многоточием, служебные
-        # колонки фиксированы по содержимому — горизонтальной прокрутки нет.
-        header = table.horizontalHeader()
-        caps = (None, 118, 142, 64, 64, 64)
-        bold = QFont(header.font())
-        bold.setBold(True)
-        bold_metrics = QFontMetrics(bold)
-        for column, cap in enumerate(caps[1:], start=1):
-            header.setSectionResizeMode(column, QHeaderView.Interactive)
-            hint = table.sizeHintForColumn(column) + 12
-            head = bold_metrics.horizontalAdvance(
-                table.horizontalHeaderItem(column).text()) + 20
-            header.resizeSection(column, min(max(hint, head), cap))
-        header.setSectionResizeMode(0, QHeaderView.Stretch)
-        table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        for r in range(table.rowCount()):
-            for c in range(table.columnCount()):
-                item = table.item(r, c)
-                if item is not None:
-                    item.setToolTip(item.text())
 
     def show_eval_model(self) -> None:
         model_id = self.cmb_eval_model.currentData()
@@ -1410,8 +1696,11 @@ class WorkPage(QWidget):
 
         coefs = record["coefs"]
         importance = self._importance_for(record)
+        is_tree = record.get("model_type") == "Дерево решений"
 
         table = self.tbl_interp_weights
+        table.setHorizontalHeaderItem(
+            1, QTableWidgetItem("Важность" if is_tree else "Коэффициент"))
         table.setRowCount(len(importance))
         for r, row in importance.iterrows():
             factor = str(row["Фактор"])
@@ -1425,61 +1714,121 @@ class WorkPage(QWidget):
             if hint == "по-разному":
                 cell.setToolTip("Разные категории повышают и снижают прогноз "
                                 "относительно базовой категории (One-Hot)")
+            elif hint == "—":
+                cell.setToolTip("Для дерева направление связи не определяется")
             table.setItem(r, 3, cell)
 
         self.txt_conclusion.setPlainText(
             self._saved_conclusion(record, importance))
 
+    def build_group_chart(self) -> None:
+        """Среднее цели по категориям выбранного признака."""
+        state = self.state
+        if state.df is None or state.df.empty:
+            QMessageBox.warning(self, "График", "Сначала загрузите данные.")
+            return
+        feature = self.cmb_group_feature.currentText()
+        target = state.target
+        if not feature:
+            QMessageBox.warning(self, "График", "Выберите признак.")
+            return
+        if not target:
+            QMessageBox.warning(self, "График", "Сначала задайте цель.")
+            return
+        if feature == target:
+            QMessageBox.warning(self, "График",
+                                "Выберите признак, отличный от цели.")
+            return
+        parts = self._feature_groups(state.df[feature])
+        try:
+            data = plots.group_means(state.df.assign(**{feature: parts}),
+                                     feature, target)
+        except Exception as exc:
+            QMessageBox.warning(self, "График", str(exc))
+            return
+        self.interp_gallery.show_single(
+            data, f"Среднее «{target}» по категориям «{feature}»")
+
+    @staticmethod
+    def _feature_groups(series: pd.Series) -> pd.Series:
+        """Числа → интервалы, текст остаётся категориями.
+
+        Доля числовых значений считается по непустым: pandas из текстовой
+        колонки возвращает одни NaN, из-за чего она ошибочно выглядела бы
+        числовой. Встречающийся среди чисел текст («Unknown») сохраняется
+        отдельной категорией, а не растворяется в интервалах.
+        """
+        filled = int(series.notna().sum())
+        if not filled:
+            return series
+        numeric = pd.to_numeric(series, errors="coerce")
+        unique = int(numeric.nunique())
+        # Мало уникальных чисел (например, пол 1/2) — это категории, а не
+        # измерение: такие столбцы оставляем как есть. Остальное режем на
+        # интервалы; текстовые значения вроде «Unknown» остаются отдельной
+        # категорией, даже если их доля велика.
+        if unique < 15:
+            return series
+        try:
+            bins = pd.qcut(numeric, q=min(8, max(2, unique)), duplicates="drop")
+        except (ValueError, TypeError):
+            return series
+        labels = bins.astype(object)
+        labels[numeric.isna() & series.isna()] = None
+        text = numeric.isna() & series.notna()
+        labels[text] = series[text].astype(str)
+        return labels
+
     def _importance_for(self, record: dict) -> pd.DataFrame:
         """Сводит веса модели к исходным факторам (для таблицы и вывода)."""
         columns = ([str(c) for c in self.state.df.columns]
                    if self.state.df is not None else [])
-        return factor_importance(pd.DataFrame(record.get("coefs") or []), columns)
+        signed = record.get("model_type") != "Дерево решений"
+        return factor_importance(pd.DataFrame(record.get("coefs") or []),
+                                 columns, signed=signed)
 
     def _saved_conclusion(self, record: dict, importance: pd.DataFrame) -> str:
         test = self._part_metrics(record, "test")
-        parts = []
+        lines = []
         details = []
         if record.get("encoder"):
             details.append(f"кодирование {record['encoder']}")
         if record.get("scaler"):
             details.append(f"масштабирование {record['scaler']}")
         if details:
-            joined = "; ".join(details)
-            parts.append(joined[:1].upper() + joined[1:] + ".")
+            lines.append("Подготовка: " + "; ".join(details))
+
         if test:
             explained = ""
             if test.get("R²") is not None:
-                explained = f" (объясняет {float(test['R²']) * 100:.0f} % разброса)"
+                explained = f" ({float(test['R²']) * 100:.0f} % разброса)"
 
             def num(key: str) -> str:
                 value = float(test.get(key, float("nan")))
-                # Для долей нужны знаки после запятой, для крупных величин
-                # (например, цены) они только мешают.
                 return f"{value:.4f}" if abs(value) < 1 else f"{value:.2f}"
 
-            parts.append(f"Тест: R² = {float(test.get('R²', float('nan'))):.4f}"
-                         f"{explained}, MAE = {num('MAE')}, MSE = {num('MSE')}.")
+            lines.append(
+                f"Тест: R² = {float(test.get('R²', float('nan'))):.4f}{explained} · "
+                f"MAE = {num('MAE')} · MSE = {num('MSE')}")
 
         if importance is None or len(importance) == 0:
-            return " ".join(parts)
+            return "\n".join(lines)
 
         def names(frame: pd.DataFrame, limit: int = 3,
                   with_dir: bool = False) -> str:
-            # «и ещё 1» читается хуже самого названия — добираем последний фактор.
             if 0 < len(frame) - limit <= 1:
                 limit += 1
             items = []
             for _, row in frame.head(limit).iterrows():
-                text = f"{row['Фактор']} ({float(row['Вклад, %']):.1f} %"
+                text = f"{row['Фактор']} — {float(row['Вклад, %']):.1f} %"
                 direction = str(row["Направление"])
-                if with_dir and direction != "по-разному":
+                if with_dir and direction not in ("по-разному", "—"):
                     text += f", {direction}"
-                items.append(text + ")")
+                items.append(text)
             rest = len(frame) - len(items)
             if rest > 0:
                 items.append(f"и ещё {rest}")
-            return ", ".join(items)
+            return "; ".join(items)
 
         share = importance["Вклад, %"]
         strong = importance[share >= STRONG_SHARE]
@@ -1487,33 +1836,38 @@ class WorkPage(QWidget):
         weak = importance[share < WEAK_SHARE]
         mixed = importance[importance["Направление"] == "по-разному"]
 
+        lines.append("")
+        lines.append("Влияние факторов:")
         if len(strong):
-            parts.append(f"Сильнее всего влияют: {names(strong, 3, True)}.")
+            lines.append(f"  Сильнее всего: {names(strong, 3, True)}")
         if len(moderate):
-            parts.append(f"Заметно влияют: {names(moderate, 3, True)}.")
+            lines.append(f"  Заметно: {names(moderate, 3, True)}")
         if len(weak):
-            parts.append(f"Почти не влияют (в сумме "
+            lines.append(f"  Почти не влияют (в сумме "
                          f"{float(share[share < WEAK_SHARE].sum()):.1f} %, "
-                         f"факторов: {len(weak)}): {names(weak, 3)}.")
+                         f"факторов: {len(weak)}): {names(weak, 3)}")
         if len(mixed):
-            parts.append("Категориальные факторы влияют по-разному: одни "
+            lines.append("  Категориальные факторы влияют по-разному: одни "
                          "категории повышают прогноз, другие снижают.")
-
-        parts.append("Это связь внутри модели, а не доказанная причина.")
-        if record.get("scaler") == "Без масштабирования":
-            parts.append("Без масштабирования величины коэффициентов между "
-                         "признаками разного масштаба несопоставимы.")
-        return " ".join(parts)
+        lines.append("  Это связь внутри модели, а не доказанная причина.")
+        if (record.get("model_type") != "Дерево решений"
+                and record.get("scaler") == "Без масштабирования"):
+            lines.append("  Без масштабирования коэффициенты признаков разного "
+                         "масштаба несопоставимы.")
+        return "\n".join(lines)
 
     def _show_model(self, result: dict) -> None:
-        """Результат обучения на вкладке «Модель»: уравнение, веса и график коэффициентов.
-
-        Таблицу метрик на вкладке «Оценка» не трогаем — она привязана к сохранённой
-        модели из выпадающего списка, а метрики обучения показаны в уравнении.
-        """
+        """Результат обучения на вкладке «Модель»: уравнение/важность и график."""
         self.txt_equation.setPlainText(self._equation(result))
+        is_tree = bool(result.get("is_tree"))
+        self.lbl_equation.setText("Описание модели" if is_tree
+                                  else "Уравнение регрессии")
+        self.lbl_weights.setText("Важность признаков" if is_tree
+                                 else "Веса модели")
 
         table = self.tbl_weights
+        table.setHorizontalHeaderItem(
+            1, QTableWidgetItem("Важность" if is_tree else "Коэффициент"))
         coefs = result["coefs"]
         table.setRowCount(len(coefs))
         for r, row in coefs.iterrows():
@@ -1522,40 +1876,61 @@ class WorkPage(QWidget):
             table.setItem(r, 2, QTableWidgetItem(f"{row['Вклад, %']:.1f}"))
             table.setItem(r, 3, QTableWidgetItem(str(row["Ранг"])))
 
-        self.model_gallery.show_single(plots.coef_bar(result["coefs"]),
-                                       "Коэффициенты модели")
+        self.model_gallery.show_single(
+            plots.coef_bar(result["coefs"],
+                           "Важность признаков" if is_tree
+                           else "Коэффициенты модели"),
+            "Важность признаков" if is_tree else "Коэффициенты модели")
 
     @staticmethod
     def _equation(result: dict) -> str:
-        coefs = result["coefs"]
-        terms = [f"{row['Коэффициент']:+.4f}·{row['Фактор']}"
-                 for _, row in coefs.head(12).iterrows()]
-        terms = [t.replace("+ -", "- ") for t in terms]
-        tail = " + …" if len(coefs) > 12 else ""
-        body = " ".join(terms) + tail
+        lines = []
+        test = result["metrics"].get("test") or {}
+        if test:
+            lines.append(f"Итог (тест): MAE {test['MAE']:.4f} · "
+                         f"MSE {test['MSE']:.4f} · R² {test['R²']:.4f}")
+            lines.append("")
+        if result.get("is_tree"):
+            lines.append("Дерево решений")
+            lines.append("Уравнение не строится — важность признаков показана ниже.")
+        else:
+            coefs = result["coefs"]
+            shown = min(8, len(coefs))
+            lines.append(f"Уравнение (топ-{shown} из {len(coefs)}):")
+            lines.append(f"  y = {result['intercept']:.4f}")
+            for _, row in coefs.head(shown).iterrows():
+                value = float(row["Коэффициент"])
+                sign = "+" if value >= 0 else "−"
+                lines.append(f"      {sign} {abs(value):.4f} · {row['Фактор']}")
+            if len(coefs) > shown:
+                lines.append(f"      … ещё {len(coefs) - shown}")
 
-        lines = [f"y = {result['intercept']:.4f} {body}",
-                 f"Алгоритм: {result['algo']} · масштабирование: {result['scaler']} · "
-                 f"кодирование: {result['encoder']}",
-                 f"Объектов: train {result['split'][0]}, валидация {result['split'][1]}, "
-                 f"test {result['split'][2]} · факторов {result['n_source']}, "
-                 f"признаков после кодирования {result['n_factors']}"]
-
+        lines.extend([
+            "",
+            f"Модель: {result['algo']}",
+            f"Подготовка: {result['scaler']} · {result['encoder']}",
+            f"Данные: train {result['split'][0]} · val {result['split'][1]} · "
+            f"test {result['split'][2]}",
+            f"Признаки: {result['n_source']} факторов → "
+            f"{result['n_factors']} после кодирования",
+            "",
+            "Метрики:",
+        ])
         parts = (("train", "обучение"), ("val", "валидация"), ("test", "тест"))
-        values = []
         for key, label in parts:
             metric = result["metrics"].get(key)
             if metric:
-                values.append(f"{label}: MAE={metric['MAE']:.4f}, MSE={metric['MSE']:.4f}, "
-                              f"R²={metric['R²']:.4f}")
-        if values:
-            lines.append(" · ".join(values))
+                lines.append(
+                    f"  {label:<10} MAE {metric['MAE']:.4f}   "
+                    f"MSE {metric['MSE']:.4f}   R² {metric['R²']:.4f}")
 
         ci = result.get("ci") or {}
         if ci:
-            lines.append("95 % ДИ на тесте: " + " · ".join(
-                f"{m} [{ci[m][0]:.4f}; {ci[m][1]:.4f}]" for m in ("MAE", "MSE", "R²")
-                if m in ci))
+            lines.extend(["", "95 % ДИ (тест):"])
+            for metric in ("MAE", "MSE", "R²"):
+                if metric in ci:
+                    low, high = ci[metric]
+                    lines.append(f"  {metric}: {low:.4f} … {high:.4f}")
         return "\n".join(lines)
 
     def _render(self, key: str, col: str, target: str) -> tuple[bytes, str]:

@@ -38,7 +38,7 @@ def hist(df: pd.DataFrame, col: str) -> bytes:
     fig, ax = plt.subplots(figsize=(7, 4))
     s = pd.to_numeric(df[col], errors="coerce").dropna()
     bins = min(50, max(10, int(s.nunique() ** 0.5 * 3)))
-    ax.hist(s, bins=bins, color="#2f6fed", edgecolor="white")
+    ax.hist(s, bins=bins, color="#7c3aed", edgecolor="white")
     ax.set_title(f"Распределение признака «{col}»")
     ax.set_xlabel(col)
     ax.set_ylabel("Частота")
@@ -49,7 +49,7 @@ def box(df: pd.DataFrame, col: str) -> bytes:
     fig, ax = plt.subplots(figsize=(7, 3.4))
     s = pd.to_numeric(df[col], errors="coerce").dropna()
     ax.boxplot(s, vert=False, patch_artist=True,
-               boxprops=dict(facecolor="#dbe7fb", edgecolor="#245bd0"))
+               boxprops=dict(facecolor="#ede9fe", edgecolor="#6d28d9"))
     ax.set_title(f"Диаграмма размаха: «{col}»")
     ax.set_xlabel(col)
     return _png(fig)
@@ -61,7 +61,7 @@ def scatter(df: pd.DataFrame, x_col: str, y_col: str) -> bytes:
         "x": pd.to_numeric(df[x_col], errors="coerce"),
         "y": pd.to_numeric(df[y_col], errors="coerce"),
     }).dropna()
-    ax.scatter(data["x"], data["y"], s=14, alpha=0.45, color="#2f6fed")
+    ax.scatter(data["x"], data["y"], s=14, alpha=0.45, color="#7c3aed")
     ax.set_title(f"Зависимость: «{y_col}» от «{x_col}»")
     ax.set_xlabel(x_col)
     ax.set_ylabel(y_col)
@@ -84,7 +84,7 @@ def missing_map(df: pd.DataFrame) -> bytes:
 def corr_bar(corr: pd.DataFrame, target: str) -> bytes:
     data = corr.dropna().sort_values("Корреляция с целью")
     fig, ax = plt.subplots(figsize=(7, max(3.2, 0.28 * len(data) + 1.4)))
-    colors = ["#c0392b" if v < 0 else "#245bd0" for v in data["Корреляция с целью"]]
+    colors = ["#c0392b" if v < 0 else "#6d28d9" for v in data["Корреляция с целью"]]
     ax.barh(data["Признак"], data["Корреляция с целью"], color=colors)
     ax.axvline(0, color="#6b7a90", lw=0.8)
     ax.set_title(f"Корреляции факторов с целью «{target}»")
@@ -125,19 +125,63 @@ def count(df: pd.DataFrame, col: str) -> bytes:
     s = df[col].fillna("пропуск").astype(str)
     counts = s.value_counts().head(20)
     fig, ax = plt.subplots(figsize=(7.5, max(3.4, 0.32 * len(counts) + 1.4)))
-    ax.barh(counts.index[::-1], counts.to_numpy()[::-1], color="#2f6fed")
+    ax.barh(counts.index[::-1], counts.to_numpy()[::-1], color="#7c3aed")
     ax.set_title(f"Частоты категорий признака «{col}»")
     ax.set_xlabel("Количество строк")
     return _png(fig)
 
 
-def coef_bar(coefs: pd.DataFrame) -> bytes:
+def group_means(df: pd.DataFrame, feature: str, target: str,
+                max_groups: int = 20) -> bytes:
+    """Среднее цели по категориям признака.
+
+    Берём самые частые категории (редкие сводятся в «прочее»), чтобы
+    столбики с единичными наблюдениями не создавали ложных выбросов.
+    """
+    y = pd.to_numeric(df[target], errors="coerce")
+    text = df[feature].astype(object).where(df[feature].notna(), other=None)
+    part = pd.DataFrame({"g": text, "y": y}).dropna()
+    if part.empty:
+        raise ValueError("Нет общих наблюдений у признака и цели.")
+
+    part["g"] = part["g"].astype(str)
+    if part["g"].nunique() > max_groups:
+        top = part["g"].value_counts().head(max_groups).index
+        part["g"] = part["g"].where(part["g"].isin(top), other="прочее")
+
+    stats = part.groupby("g")["y"].agg(["mean", "count"])
+    stats = stats.sort_values("mean")
+    if len(stats) < 2:
+        raise ValueError("Нужно хотя бы две категории с данными.")
+
+    overall = float(part["y"].mean())
+    fig, ax = plt.subplots(figsize=(8, max(3.4, 0.34 * len(stats) + 1.6)))
+    colors = ["#c0392b" if v < overall else "#6d28d9" for v in stats["mean"]]
+    bars = ax.barh(stats.index, stats["mean"], color=colors)
+    ax.axvline(overall, color="#6b7a90", lw=1.0, ls="--",
+               label=f"среднее по данным: {overall:.3g}")
+    # Подписи n= стоят справа от столбиков — оставляем место, чтобы они
+    # не обрезались краем графика.
+    low = min(0.0, float(stats["mean"].min()))
+    high = max(0.0, float(stats["mean"].max()))
+    pad = (high - low) or abs(high) or 1.0
+    ax.set_xlim(low - 0.02 * pad, high + 0.16 * pad)
+    labels = [f"n={int(c)}" for c in stats["count"]]
+    ax.bar_label(bars, labels=labels, padding=3, fontsize=7, color="#3b4757")
+    ax.set_title(f"Среднее «{target}» по категориям «{feature}»")
+    ax.set_xlabel(f"Среднее значение {target}")
+    ax.legend(fontsize=8, loc="lower right")
+    return _png(fig)
+
+
+def coef_bar(coefs: pd.DataFrame,
+             title: str = "Коэффициенты модели") -> bytes:
     data = coefs.head(20).iloc[::-1]
     fig, ax = plt.subplots(figsize=(7, max(3.2, 0.32 * len(data) + 1.4)))
-    colors = ["#c0392b" if v < 0 else "#245bd0" for v in data["Коэффициент"]]
+    colors = ["#c0392b" if v < 0 else "#6d28d9" for v in data["Коэффициент"]]
     ax.barh(data["Фактор"], data["Коэффициент"], color=colors)
     ax.axvline(0, color="#6b7a90", lw=0.8)
-    ax.set_title("Коэффициенты модели")
+    ax.set_title(title)
     ax.set_xlabel("Вклад фактора в прогноз")
     return _png(fig)
 
@@ -165,7 +209,7 @@ def metrics_bar(names: list[str], values: dict[str, list[float]],
             upper = np.array([max(0.0, (p[1] if p else d) - d)
                               for d, p in zip(data[::-1], errs[::-1])])
             xerr = np.vstack([lower, upper])
-        ax.barh(names[::-1], data[::-1], color="#2f6fed", xerr=xerr,
+        ax.barh(names[::-1], data[::-1], color="#7c3aed", xerr=xerr,
                 capsize=3, error_kw={"ecolor": "#1a2433", "lw": 1.0})
         ax.axvline(0, color="#6b7a90", lw=0.8)
         ax.set_title(metric)
