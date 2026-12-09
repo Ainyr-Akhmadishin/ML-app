@@ -4,7 +4,7 @@ import pandas as pd
 
 
 BASE_OBJECT_COLS = 40
-SCHEMA_VERSION = "3"
+SCHEMA_VERSION = "4"
 
 
 def _clean_val(val, cast_fn=None):
@@ -438,9 +438,10 @@ class DatabaseManager:
         df.index.name = None
         for f in feats:
             if f["data_type"] in ("Числовой", "Бинарный"):
-                df[f["col_name"]] = pd.to_numeric(df[f["col_name"]], errors="coerce")
+                s = df[f["col_name"]]
+                cleaned = s.where(s.notna(), "").astype(str).str.strip().str.replace(",", ".", regex=False)
+                df[f["col_name"]] = pd.to_numeric(cleaned, errors="coerce")
         return df
-
     def get_dataset_info(self) -> dict:
         with self._connect() as conn:
             conn.row_factory = sqlite3.Row

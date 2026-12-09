@@ -82,15 +82,29 @@ def _looks_like_id_name(col_name: str) -> bool:
     return low in ("id", "refid", "row_id", "index") or low.endswith("_id") or low.startswith("id_")
 
 
+def _try_numeric(ser: pd.Series, threshold: float = 0.85):
+    if pd.api.types.is_numeric_dtype(ser):
+        return ser, True
+    non_na = ser.dropna()
+    if len(non_na) == 0:
+        return ser, False
+    cleaned = non_na.astype(str).str.strip().str.replace(",", ".", regex=False)
+    conv = pd.to_numeric(cleaned, errors="coerce")
+    if conv.notna().sum() / len(non_na) >= threshold:
+        full = ser.astype(str).str.strip().str.replace(",", ".", regex=False)
+        return pd.to_numeric(full.where(ser.notna(), np.nan), errors="coerce"), True
+    return ser, False
+
+
 def infer_feature_specs(df: pd.DataFrame) -> list:
     n_rows = max(len(df), 1)
     specs = []
     for col in df.columns:
-        ser = df[col]
+        ser, is_num = _try_numeric(df[col])
         miss_pct = round(float(ser.isna().sum() / n_rows * 100.0), 2)
         uniq = int(ser.nunique(dropna=True))
 
-        if pd.api.types.is_numeric_dtype(ser):
+        if is_num:
             non_na = ser.dropna()
             uniq_vals = set(non_na.unique()) if len(non_na) > 0 else set()
             if _looks_like_id_name(col):
