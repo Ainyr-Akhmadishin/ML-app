@@ -6,15 +6,20 @@
    <rect><x>0</x><y>0</y><width>1060</width><height>650</height></rect>
   </property>
   <property name="windowTitle">
-   <string>Просмотр таблиц базы данных (ml_app.db)</string>
+   <string>Таблицы базы данных (SQLite)</string>
   </property>
   <layout class="QVBoxLayout" name="dbMainLayout">
+   <property name="spacing"><number>10</number></property>
+   <property name="leftMargin"><number>16</number></property>
+   <property name="topMargin"><number>14</number></property>
+   <property name="rightMargin"><number>16</number></property>
+   <property name="bottomMargin"><number>16</number></property>
    <item>
     <layout class="QHBoxLayout" name="dbTopLayout">
      <item>
       <widget class="QLabel" name="lblDbTitle">
-       <property name="font"><font><pointsize>10</pointsize><weight>75</weight><bold>true</bold></font></property>
-       <property name="text"><string>Таблицы базы данных SQLite:</string></property>
+       <property name="font"><font><pointsize>11</pointsize><weight>75</weight><bold>true</bold></font></property>
+       <property name="text"><string>Таблицы базы данных SQLite</string></property>
       </widget>
      </item>
      <item><spacer name="dbSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
