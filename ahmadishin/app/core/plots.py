@@ -21,7 +21,6 @@ ANALYSIS_CHARTS = [
     ("count", "Распределение частот категорий", False),
 ]
 
-# признаки-утечки: исключаются из факторов и матриц корреляций
 LEAK_KEYWORDS = ("value_price_usd", "sale_price_usd", "child_min_price",
                  "child_max_price", "child_count")
 
@@ -160,8 +159,6 @@ def group_means(df: pd.DataFrame, feature: str, target: str,
     bars = ax.barh(stats.index, stats["mean"], color=colors)
     ax.axvline(overall, color="#6b7a90", lw=1.0, ls="--",
                label=f"среднее по данным: {overall:.3g}")
-    # Подписи n= стоят справа от столбиков — оставляем место, чтобы они
-    # не обрезались краем графика.
     low = min(0.0, float(stats["mean"].min()))
     high = max(0.0, float(stats["mean"].max()))
     pad = (high - low) or abs(high) or 1.0

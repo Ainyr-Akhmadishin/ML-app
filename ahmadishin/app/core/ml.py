@@ -221,7 +221,6 @@ def factor_profile(df: pd.DataFrame, target: str, columns: list[str],
             "Тип": "Числовой" if is_numeric else "Категориальный",
             "Проп., %": round(float(series.isna().mean() * 100), 1),
             "Уникальных": unique,
-            # числовой — r Пирсона, категориальный — η (только сила связи)
             "r с целью": round(r, 4) if r is not None else (
                 round(eta, 4) if eta is not None else None),
             "ω²": None if omega2 is None else round(omega2, 4),
@@ -305,8 +304,6 @@ def variability(series: pd.Series) -> float | None:
         return None
 
     numeric = numeric_candidate(series)
-    # Категорией считаем только столбец, где КАЖДОЕ непустое значение —
-    # число, иначе текст («Unknown») молча превратится в NaN.
     is_numeric = numeric is not None and (
         pd.api.types.is_numeric_dtype(series)
         or pd.to_numeric(values, errors="coerce").notna().all())
@@ -488,7 +485,7 @@ def quality_report(df: pd.DataFrame, threshold: float = 0.9,
         if score is None:
             spread = "— все значения пусты"
         elif score < var_threshold or (var_threshold <= 0 and score <= 0):
-            spread = f"{score:.3f} → удалить"
+            spread = f"{score:.3f} -> удалить"
         elif score < 0.001:
             spread = f"{score:.3f} постоянный"
         elif score < 0.05:
@@ -532,10 +529,6 @@ def fill_missing(df: pd.DataFrame, how: str,
 
     if how.startswith("Удалить строки"):
         before = len(out)
-        # Целевая переменная в `skip` — её пропуски не должны удалять строки,
-        # иначе «заполнение» выкинет наблюдения из-за самой цели.
-        # Удаляются только строки, где есть пропуск в ВЫБРАННЫХ признаках;
-        # остальные столбцы (в т.ч. неотмеченные факторы) оставляют строку.
         if not used:
             return out, []
         filled = out.dropna(subset=used)
@@ -550,9 +543,6 @@ def fill_missing(df: pd.DataFrame, how: str,
         missing = int(series.isna().sum())
         if not missing:
             continue
-        # Числовым считаем только столбец, где КАЖДОЕ непустое значение —
-        # число. Смесь чисел и текста («Unknown») остаётся категорией,
-        # чтобы текст не превратился молча в медиану.
         filled_values = series.dropna()
         numeric = None
         if pd.api.types.is_numeric_dtype(series):
@@ -570,31 +560,31 @@ def fill_missing(df: pd.DataFrame, how: str,
         if strategy == "Среднее":
             value = float(numeric.mean())
             out[col] = numeric.fillna(value)
-            log.append(f"{col}: {missing} → среднее {value:.4g}")
+            log.append(f"{col}: {missing} -> среднее {value:.4g}")
         elif strategy == "Медиана":
             value = float(numeric.median())
             out[col] = numeric.fillna(value)
-            log.append(f"{col}: {missing} → медиана {value:.4g}")
+            log.append(f"{col}: {missing} -> медиана {value:.4g}")
         elif strategy == "Ноль":
             if numeric is not None:
                 out[col] = numeric.fillna(0.0)
-                log.append(f"{col}: {missing} → 0")
+                log.append(f"{col}: {missing} -> 0")
             else:
                 out[col] = series.astype("string").fillna("0").astype(object)
-                log.append(f"{col}: {missing} → категория «0»")
+                log.append(f"{col}: {missing} -> категория «0»")
         elif strategy == "Мода":
             modes = series.mode(dropna=True)
             value = modes.iloc[0] if len(modes) else "пропуск"
             out[col] = series.where(series.notna(), value)
-            log.append(f"{col}: {missing} → мода «{value}»")
-        else:  # Отдельная категория
+            log.append(f"{col}: {missing} -> мода «{value}»")
+        else:
             if numeric is not None:
                 value = float(numeric.median())
                 out[col] = numeric.fillna(value)
-                log.append(f"{col}: {missing} → медиана {value:.4g}")
+                log.append(f"{col}: {missing} -> медиана {value:.4g}")
             else:
                 out[col] = series.astype("string").fillna("пропуск").astype(object)
-                log.append(f"{col}: {missing} → категория «пропуск»")
+                log.append(f"{col}: {missing} -> категория «пропуск»")
 
     skipped = [c for c in (skip or []) if c in out.columns]
     if skipped:
@@ -678,8 +668,6 @@ def factor_importance(coefs: pd.DataFrame, columns: list[str],
         "Плюс": positive.groupby(frame["Фактор"]).sum().astype(int),
         "Минус": negative.groupby(frame["Фактор"]).sum().astype(int),
     }).reset_index()
-    # Если доли не переданы (старые веса), опираемся на сумму |коэффициентов|:
-    # у категориального фактора (One-Hot) итоговый коэффициент может быть ~0.
     if grouped["Вклад, %"].abs().sum() < 1e-12:
         total = grouped["Модуль"].sum() or 1.0
         grouped["Вклад, %"] = (grouped["Модуль"] / total * 100).round(2)

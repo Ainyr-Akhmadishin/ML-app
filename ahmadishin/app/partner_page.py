@@ -70,7 +70,6 @@ class PartnerPage(QWidget):
     def _build_main_form(self) -> None:
         from musina import main as partner_main
 
-        # её модуль переключает backend matplotlib — возвращаем Agg
         try:
             matplotlib.use("Agg", force=True)
         except Exception:
@@ -154,7 +153,6 @@ class PartnerPage(QWidget):
         partner_main.TaskWindow.show = embed
         partner_main.DBViewerWindow.show = embed
 
-        # набор задаёт общая форма, слепой поиск CSV отключаем
         partner_main.ml_engine.find_local_csv = lambda: None
         self._hooked = True
 

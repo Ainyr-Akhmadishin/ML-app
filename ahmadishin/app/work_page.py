@@ -669,13 +669,9 @@ class WorkPage(QWidget):
             return
         self.state.df = df.reset_index(drop=True)
         self._prep_log.append(message)
-        # Факторы, которых больше нет, убираем из выбора.
         columns = {str(c) for c in self.state.df.columns}
         self.state.factors = [f for f in self.state.factors if f in columns]
         self._factors_loaded = True
-        # Если данные уже были закодированы, сохраняем только те группы,
-        # столбцы которых остались. Откат кодирования возможен, лишь когда
-        # очистка не меняла строки и не трогала закодированные столбцы.
         if self._encoded_groups:
             groups = {src: [c for c in cols if c in columns]
                       for src, cols in self._encoded_groups.items()}
@@ -820,8 +816,6 @@ class WorkPage(QWidget):
             QMessageBox.warning(self, "Пустые признаки",
                                 "Выберите хотя бы один фактор.")
             return
-        # Независимо от галочек, столбец, полностью состоящий из пропусков,
-        # удаляем всегда — он бесполезен.
         target = self.state.target
         cleaned, dropped = drop_empty_columns(
             df, threshold, columns=columns, skip=[target] if target else [])
@@ -981,7 +975,7 @@ class WorkPage(QWidget):
             self._row_kinds[r] = (kind, source)
             if kind == "group":
                 columns = self._encoded_groups[name]
-                arrow = "▼" if name in self._expanded_groups else "▶"
+                arrow = "v" if name in self._expanded_groups else ">"
                 head = QTableWidgetItem(f"{arrow} {name}")
                 head.setData(Qt.UserRole, name)
                 font = QFont(head.font())
@@ -1074,8 +1068,6 @@ class WorkPage(QWidget):
             width = need + 24
             header.setSectionResizeMode(column, QHeaderView.Interactive)
             header.resizeSection(column, width)
-        # Название тянется на остаток ширины: при любой ширине окна
-        # горизонтальная прокрутка не появляется.
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
@@ -1319,13 +1311,10 @@ class WorkPage(QWidget):
         state.df = pd.concat(parts, axis=1)
         self._encoded_groups = groups
         produced = sum(len(cols) for cols in groups.values())
-        self._encoded_label = (f"Кодирование: {encoder} · {len(chosen)} → {produced} · "
+        self._encoded_label = (f"Кодирование: {encoder} · {len(chosen)} -> {produced} · "
                                f"▸ разверните группу")
         self._expanded_groups = set()
         state.factors = list(encoded.columns)
-        # После кодирования автоподбор по исходным столбцам уже не применим:
-        # снимаем «Авто», чтобы отметились все полученные столбцы и их можно
-        # было снимать вручную.
         if self.chk_auto_factors.isChecked():
             self.chk_auto_factors.setChecked(False)
         self.refresh()
@@ -1930,7 +1919,7 @@ class WorkPage(QWidget):
 
     @staticmethod
     def _feature_groups(series: pd.Series) -> pd.Series:
-        """Числа → интервалы, текст остаётся категориями.
+        """Числа -> интервалы, текст остаётся категориями.
 
         Доля числовых значений считается по непустым: pandas из текстовой
         колонки возвращает одни NaN, из-за чего она ошибочно выглядела бы
@@ -1942,10 +1931,6 @@ class WorkPage(QWidget):
             return series
         numeric = pd.to_numeric(series, errors="coerce")
         unique = int(numeric.nunique())
-        # Мало уникальных чисел (например, пол 1/2) — это категории, а не
-        # измерение: такие столбцы оставляем как есть. Остальное режем на
-        # интервалы; текстовые значения вроде «Unknown» остаются отдельной
-        # категорией, даже если их доля велика.
         if unique < 15:
             return series
         try:
@@ -2090,7 +2075,7 @@ class WorkPage(QWidget):
             f"Подготовка: {result['scaler']} · {result['encoder']}",
             f"Данные: train {result['split'][0]} · val {result['split'][1]} · "
             f"test {result['split'][2]}",
-            f"Признаки: {result['n_source']} факторов → "
+            f"Признаки: {result['n_source']} факторов -> "
             f"{result['n_factors']} после кодирования",
             "",
             "Метрики:",
