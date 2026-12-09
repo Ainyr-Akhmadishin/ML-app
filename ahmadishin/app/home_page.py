@@ -145,10 +145,17 @@ class HomePage(QWidget):
 
         self.cmb_target2.setCurrentText(guess_second_target(columns, df, target))
 
-        if not self.ed_task1.text():
-            self.ed_task1.setText("Прогноз целевой переменной")
-        if not self.ed_task2.text():
-            self.ed_task2.setText("Задача 2")
+        t2 = self.cmb_target2.currentText()
+        self.ed_task1.setText("Прогнозирование цены товара (price_usd)" if target == "price_usd" else (
+            f"Прогнозирование {target}" if target else "Задача 1"))
+        self.ed_task2.setText("Прогнозирование покупательского спроса (loves_count)" if t2 == "loves_count" else (
+            f"Прогнозирование {t2}" if t2 else "Задача 2"))
+
+        if not self.txt_description.toPlainText().strip():
+            self.txt_description.setPlainText(
+                f"Датасет {Path(path).name} ({len(df)} строк, {df.shape[1]} признаков). "
+                f"Тема работы: исследование зависимостей и регрессионное моделирование."
+            )
 
         self.lbl_status.setText(
             f"Загружено {len(df)} строк · {df.shape[1]} колонок · {Path(path).name}")
@@ -173,25 +180,17 @@ class HomePage(QWidget):
             return True
 
         state.description = description
-        db = state.db
-        dataset_id = db.find_dataset(state.source_path, len(state.df), state.df.shape[1])
-        if dataset_id is None:
-            dataset_id = db.save_dataset(
-                state.df, state.source_path, description, state.separator, state.encoding,
-            )
-        state.dataset_id = dataset_id
-
+        state.dataset_id = state.db.save_dataset(
+            state.df, state.source_path, description, state.separator, state.encoding,
+        )
         state.task_name = name
         state.target = target or state.target
-        task_id = db.find_task(dataset_id, name, state.target, description)
-        if task_id is None:
-            task_id = db.save_task(dataset_id, name, state.target, description)
-        state.task_id = task_id
+        state.task_id = state.db.save_task(state.dataset_id, name, state.target, description)
 
         name2 = self.ed_task2.text().strip()
         target2 = self.cmb_target2.currentText()
-        if name2 and target2 and db.find_task(dataset_id, name2, target2, description) is None:
-            db.save_task(dataset_id, name2, target2, description)
+        if name2 and target2:
+            state.db.save_task(state.dataset_id, name2, target2, description)
 
         self.window._saved = signature
         return True
