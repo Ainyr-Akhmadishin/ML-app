@@ -5,7 +5,7 @@ import numpy as np
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QBrush, QColor, QFont, QFontMetrics
 from PyQt5.QtWidgets import (QAbstractItemView, QComboBox, QHeaderView,
-                             QMessageBox,
+                             QLabel, QMessageBox,
                              QSizePolicy, QTableWidget, QTableWidgetItem,
                              QVBoxLayout, QWidget)
 
@@ -148,56 +148,117 @@ class WorkPage(QWidget):
                             (self.chip_missing, "chipAmber")):
             chip.setObjectName(style)
 
-        for label in (self.lbl_dataset_table, self.lbl_dataset_stats,
-                      self.lbl_quality,
-                      self.lbl_factors_table, self.lbl_hypothesis_new,
-                      self.lbl_hypothesis_list,
-                      self.lbl_weights,
-                      self.lbl_model_params, self.lbl_metrics,
-                      self.lbl_compare, self.lbl_eval_hypotheses,
-                      self.lbl_cv_title, self.lbl_cv_params, self.lbl_cv_hint,
-                      self.lbl_interp_weights, self.lbl_conclusion,
-                      self.lbl_confusion, self.lbl_predictions,
-                      self.lbl_split_coverage):
+        sections = {self.lbl_dataset_table, self.lbl_dataset_stats,
+                    self.lbl_quality, self.lbl_chart_params,
+                    self.lbl_factors_table, self.lbl_hypothesis_new,
+                    self.lbl_hypothesis_list,
+                    self.lbl_weights,
+                    self.lbl_model_params, self.lbl_metrics,
+                    self.lbl_compare, self.lbl_eval_hypotheses,
+                    self.lbl_cv_title, self.lbl_cv_params,
+                    self.lbl_interp_weights, self.lbl_conclusion,
+                    self.lbl_confusion, self.lbl_predictions,
+                    self.lbl_split_coverage, self.lbl_eda_balance_title}
+        for label in sections:
             label.setObjectName("section")
             label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
 
-        for card in (self.box_model_params, self.box_cv_params):
+        # Карточка выбора графика и панель подготовки — как остальные карточки.
+        for card in (self.box_chart_params,):
             card.setObjectName("card")
-        self.box_model_params.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
-        self.box_cv_params.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+            card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        # Подписи полей в одну типографику и один цвет: всё, что стоит слева
+        # от поля ввода, независимо от вкладки.
+        field_prefixes = ("lbl_m_", "lbl_cv_", "lbl_tree_", "lbl_h_",
+                          "lbl_f_", "lbl_eval_", "lbl_group_", "lbl_interp_")
+        field_labels = {self.lbl_feature, self.lbl_chart, self.lbl_fill,
+                        self.lbl_prep_threshold, self.lbl_var_threshold,
+                        self.lbl_empty_threshold}
+        for widget in self.findChildren(QLabel):
+            name = widget.objectName()
+            if widget in sections or name in ("lbl_title", "lbl_target"):
+                continue
+            if name.startswith("chip") or name.endswith("_hint"):
+                continue
+            if name.startswith(field_prefixes):
+                field_labels.add(widget)
+        for label in field_labels:
+            label.setObjectName("fieldLabel")
+        for hint in (self.lbl_fill_hint, self.lbl_clean_hint,
+                     self.lbl_prep_log, self.lbl_m_encoder_hint,
+                     self.lbl_balanced_hint, self.lbl_split_warning,
+                     self.lbl_eda_balance_summary, self.lbl_cv_hint,
+                     self.lbl_result_threshold, self.lbl_cv_count):
+            hint.setObjectName("hint")
+        self.lbl_eda_balance_target.setObjectName("pill")
+        # Input Group: рамка группы рисуется вокруг поля и его кнопки.
+        for group in (self.grp_fill, self.grp_drop_corr, self.grp_drop_var,
+                      self.grp_drop_empty, self.grp_interp_model,
+                      self.grp_group_feature):
+            group.setObjectName("inputGroup")
+        # Очистка признаков: пары «подпись + поле с кнопкой» одинаковой
+        # ширины, свободное место забирает правая колонка с подсказкой.
+        for column, stretch in ((0, 0), (1, 0), (2, 1)):
+            self.edaCleanControls.setColumnStretch(column, stretch)
+        self.lbl_quality.setToolTip("Клик по строке строит график справа")
+
+        for card in (self.box_model_params, self.box_cv_params,
+                     self.box_split_preview):
+            card.setObjectName("card")
+            card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        # Параметры шире предпросмотра: слева форма, справа компактная таблица.
+        self.modelParamsRow.setStretch(0, 3)
+        self.modelParamsRow.setStretch(1, 2)
         self.box_metrics.setObjectName("card")
-        self.box_metrics.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
-        self.box_metrics.setMaximumHeight(240)
-        self.box_compare.setObjectName("card")
-        self.box_compare.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.box_metrics.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         self.tbl_metrics.setMinimumHeight(0)
         self.tbl_metrics.setMaximumHeight(16777215)
-        self.tbl_confusion.setMinimumHeight(180)
-        self.tbl_confusion.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.box_compare.setObjectName("card")
+        self.box_compare.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+        self.tbl_confusion.setMinimumHeight(140)
+        self.tbl_confusion.setMaximumHeight(320)
+        self.tbl_confusion.setSizePolicy(QSizePolicy.Preferred,
+                                         QSizePolicy.Preferred)
         self.tbl_predictions.setMinimumHeight(140)
-        self.tbl_predictions.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.tbl_predictions.setMaximumHeight(320)
+        self.tbl_predictions.setSizePolicy(QSizePolicy.Expanding,
+                                           QSizePolicy.Preferred)
         # Заголовок матрицы и выбор класса — компактно, без растягивания.
         for label in (self.lbl_confusion, self.lbl_confusion_class):
             label.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             label.setMinimumWidth(0)
         self.cmb_confusion_class.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        # Матрица ошибок компактная и прижата к верху своей колонки.
-        self.confusionBox.addStretch(1)
+        for card in (self.box_confusion, self.box_predictions):
+            card.setObjectName("card")
+            card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        # Матрица ошибок уже, предсказания шире: таблица предсказаний
+        # содержит больше колонок.
         self.metricsDetails.setStretch(0, 2)
         self.metricsDetails.setStretch(1, 3)
 
         self.btn_back.setObjectName("ghost")
+        # Главное действие — «Построить» (primary). Остальные действия в
+        # карточке графика тише, чтобы не спорить с ним.
         self.btn_build_all.setObjectName("secondary")
+        self.btn_eda_balance.setObjectName("subtle")
         self.btn_numeric.setObjectName("neutral")
         self.btn_categorical.setObjectName("neutral")
         self.btn_clear_factors.setObjectName("ghost")
         self.btn_clean_factors.setObjectName("danger")
+        self.btn_encode.setObjectName("neutral")
         self.btn_undo_encode.setObjectName("ghost")
-        self.btn_save_factors.setObjectName("secondary")
+        # На каждой вкладке одно главное действие: «Сохранить набор»,
+        # «Обучить модель», «Проверить на тесте». Они остаются primary.
         self.btn_delete_hypothesis.setObjectName("danger")
+        # Второстепенные действия рядом с главным «Сохранить набор факторов».
+        self.btn_add_hypothesis.setObjectName("secondary")
+        self.btn_prep_undo.setObjectName("ghost")
         self.btn_save_model.setObjectName("secondary")
         self.btn_cv_mode.setObjectName("secondary")
+        self.btn_eda_balance_back.setObjectName("ghost")
+        self.btn_eval_back.setObjectName("ghost")
+        # «Показать» и «Средние по группам» живут внутри Input Group:
+        # их вид задаёт группа, отдельная роль только запутала бы стили.
         self.btn_cv_add.setObjectName("secondary")
         self.btn_cv_use.setObjectName("secondary")
         self.btn_cv_remove.setObjectName("ghost")
@@ -217,17 +278,19 @@ class WorkPage(QWidget):
         self.cmb_var_threshold.setCurrentText("0.01")
         self.cmb_empty_threshold.addItems(MISSING_SHARE_THRESHOLDS)
         self.cmb_empty_threshold.setCurrentText("50")
-        self.btn_fill.setObjectName("secondary")
-        self.btn_drop_corr.setObjectName("neutral")
-        self.btn_drop_var.setObjectName("neutral")
-        self.btn_drop_empty.setObjectName("neutral")
-        self.btn_prep_undo.setObjectName("ghost")
+        # Кнопки внутри Input Group стилизуются как часть группы, поэтому
+        # отдельные роли (secondary/neutral) им не назначаем.
+        # Подготовка по умолчанию свёрнута: первый экран не перегружен.
+        self.btn_prep_toggle.setObjectName("ghost")
+        self.btn_prep_toggle.setChecked(False)
+        self.edaPrepBox.setVisible(False)
+        self.btn_prep_toggle.toggled.connect(self._toggle_prep_panel)
         self.btn_prep_undo.setEnabled(False)
         self.edaSplitter.setStretchFactor(0, 1)
         self.edaSplitter.setStretchFactor(1, 1)
-        self.edaSplitter.setSizes([650, 570])
-        self.edaLeft.setMaximumWidth(660)
-        self.edaLayout.setStretch(3, 1)
+        self.edaSplitter.setSizes([560, 660])
+        self.edaLeft.setMaximumWidth(620)
+        self.edaMainLayout.setStretch(2, 1)
         self.factorsSplitter.setSizes([900, 520])
         self.modelSplitter.setSizes([560, 720])
         self.cvSplitter.setSizes([220, 520])
@@ -239,7 +302,8 @@ class WorkPage(QWidget):
         self.evalSplitter.setStretchFactor(0, 1)
         self.evalSplitter.setStretchFactor(1, 1)
         self.evalSplitter.setSizes([620, 620])
-        self.evalLayout.setStretch(4, 1)
+        # Растягивается только нижний сплиттер: карточки сверху держат высоту.
+        self.evalLayout.setStretch(3, 1)
 
         for key, label, _needs_target in ANALYSIS_CHARTS:
             self.cmb_chart.addItem(label, key)
@@ -310,13 +374,21 @@ class WorkPage(QWidget):
         # Предпросмотр классов по выборкам пересчитывается без обучения.
         for spin in (self.spn_train, self.spn_val, self.spn_seed):
             spin.valueChanged.connect(self._refresh_split_preview)
-        self.tbl_split_coverage.setSizePolicy(QSizePolicy.Fixed,
-                                              QSizePolicy.Fixed)
-        self.tbl_split_coverage.setMinimumWidth(260)
-        self.tbl_split_coverage.setMaximumHeight(170)
+        self.tbl_split_coverage.setSizePolicy(QSizePolicy.Expanding,
+                                              QSizePolicy.Preferred)
+        self.tbl_split_coverage.setMinimumWidth(240)
+        self.tbl_split_coverage.setMaximumHeight(220)
         self.lbl_split_warning.setStyleSheet("color: #b45309;")
         self.lbl_split_warning.setSizePolicy(QSizePolicy.Preferred,
                                              QSizePolicy.Fixed)
+        # Таблица покрытия по классам не должна занимать карточку целиком.
+        self.box_split_preview.setMinimumWidth(300)
+
+    def _toggle_prep_panel(self, expanded: bool) -> None:
+        """Панель подготовки показывается только по запросу."""
+        self.edaPrepBox.setVisible(bool(expanded))
+        self.btn_prep_toggle.setText(
+            "Скрыть подготовку" if expanded else "Подготовка данных")
 
     @staticmethod
     def _attach_gallery(host) -> PlotGallery:
@@ -379,8 +451,6 @@ class WorkPage(QWidget):
         self._sync_tree_controls(self.cmb_algo.currentText(), self._tree_widgets)
         self._sync_tree_controls(self.cmb_cv_algo.currentText(),
                                  self._cv_tree_widgets)
-
-        self.lbl_h_object.setObjectName("section")
 
         _set_headers(self.tbl_factors, ["Признак", "Тип", "Проп., %", "Уник.",
                                         "Связь", "Статус", "Вкл."])
@@ -1385,6 +1455,8 @@ class WorkPage(QWidget):
         """
         classification = (getattr(self.state, "task_type", "")
                           == "Классификация")
+        # В регрессии карточка покрытия классов не нужна целиком.
+        self.box_split_preview.setVisible(classification)
         for widget in (self.lbl_split_coverage, self.tbl_split_coverage,
                        self.lbl_split_warning):
             widget.setVisible(classification)
@@ -2370,8 +2442,9 @@ class WorkPage(QWidget):
         self.cv_gallery.show_single(
             plots.metrics_bar(names, values, intervals,
                               "Кандидаты (train+val)",
-                              figsize=(max(3.4, 3.4 * len(metric_list)),
-                                       max(3.4, 0.30 * len(results) + 1.2)),
+                              figsize=(max(3.4, 3.4 * min(2, len(metric_list))),
+                                       max(3.4, 0.30 * len(results)
+                                           * ((len(metric_list) + 1) // 2) + 1.2)),
                               metrics=metric_list),
             "Сравнение кандидатов на train+val")
 
@@ -2583,6 +2656,9 @@ class WorkPage(QWidget):
         for widget in (self.lbl_confusion, self.tbl_confusion,
                        self.lbl_predictions, self.tbl_predictions):
             widget.setVisible(visible)
+        # Пустые карточки не должны висеть: скрываем вместе с содержимым.
+        self.box_confusion.setVisible(visible)
+        self.box_predictions.setVisible(visible)
         if not visible:
             self.lbl_confusion_class.setVisible(False)
             self.cmb_confusion_class.setVisible(False)

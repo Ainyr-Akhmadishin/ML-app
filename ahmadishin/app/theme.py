@@ -29,12 +29,40 @@ QMainWindow, QDialog {{ background: #f3f6fc; }}
 QLabel {{ background: transparent; }}
 QLabel#h1 {{ color: #12203c; }}
 QLabel#h2 {{ color: #12203c; }}
-QLabel#hint {{ color: #64748b; }}
+QLabel#hint {{ color: #6b7a90; }}
+QLabel#muted {{ color: #7b8aa5; }}
 QLabel#section {{
     color: #12203c;
     font-weight: 700;
     padding-top: 2px;
 }}
+QLabel#fieldLabel {{ color: #4a5568; }}
+
+/* Input Group: поле и его кнопка — один визуальный компонент */
+QFrame#inputGroup {{
+    background: #ffffff;
+    border: 1px solid #d3def2;
+    border-radius: 8px;
+}}
+QFrame#inputGroup QComboBox, QFrame#inputGroup QLineEdit,
+QFrame#inputGroup QSpinBox, QFrame#inputGroup QDoubleSpinBox {{
+    border: none;
+    background: transparent;
+    border-radius: 8px 0 0 8px;
+    padding: 6px 9px;
+}}
+QFrame#inputGroup QPushButton {{
+    background: {ACCENT_SOFT};
+    color: #5b21b6;
+    border: none;
+    border-left: 1px solid {ACCENT_BORDER};
+    border-radius: 0 8px 8px 0;
+    padding: 6px 14px;
+    font-weight: 600;
+}}
+QFrame#inputGroup QPushButton:hover {{ background: #ddd6fe; }}
+QFrame#inputGroup QPushButton:disabled {{ color: #a9b3c4; background: #f1f4fa; }}
+QFrame#inputGroup:focus-within {{ border: 1px solid {ACCENT}; }}
 
 /* ---------- цветные «пилюли» ---------- */
 QLabel#chip {{
@@ -100,18 +128,39 @@ QGroupBox::title {{
     color: {ACCENT_DARK};
 }}
 
+/* ---------- аккордеон (прогрессивное раскрытие) ---------- */
+QToolBox {{ border: none; background: transparent; }}
+QToolBox::tab {{
+    background: #ffffff;
+    color: #3d4a5c;
+    border: 1px solid #e3eaf6;
+    border-radius: 9px;
+    padding: 9px 14px;
+    margin-top: 4px;
+    font-weight: 600;
+}}
+QToolBox::tab:selected {{
+    color: {ACCENT_DARK};
+    background: {ACCENT_SOFT};
+    border-color: {ACCENT_BORDER};
+}}
+QToolBox::tab:hover:!selected {{ background: #f7faff; }}
+QToolBox > QWidget {{ background: transparent; }}
+
 /* ---------- кнопки ---------- */
 QPushButton {{
     background: {ACCENT};
     color: #ffffff;
-    border: none;
+    border: 1px solid {ACCENT};
     border-radius: 8px;
     padding: 8px 18px;
+    min-height: 20px;
     font-weight: 600;
 }}
-QPushButton:hover {{ background: {ACCENT_DARK}; }}
-QPushButton:pressed {{ background: #6d28d9; }}
-QPushButton:disabled {{ background: #dbe2ee; color: #9aa6b8; }}
+QPushButton:hover {{ background: {ACCENT_DARK}; border-color: {ACCENT_DARK}; }}
+QPushButton:pressed {{ background: #6d28d9; border-color: #6d28d9; }}
+QPushButton:focus {{ border: 1px solid #4c1d95; }}
+QPushButton:disabled {{ background: #dbe2ee; border-color: #dbe2ee; color: #9aa6b8; }}
 
 QPushButton#secondary {{
     background: {VIOLET_SOFT};
@@ -119,9 +168,26 @@ QPushButton#secondary {{
     border: 1px solid {VIOLET_BORDER};
 }}
 QPushButton#secondary:hover {{ background: #ddd6fe; }}
+QPushButton#secondary:pressed {{ background: #c4b5fd; }}
+QPushButton#secondary:focus {{ border: 1px solid {ACCENT}; }}
 QPushButton#secondary:disabled {{
     background: #f1f4fa; color: #a9b3c4; border-color: #e3eaf6;
 }}
+
+/* Тихое третичное действие: без заливки, чтобы не спорить с главным */
+QPushButton#subtle {{
+    background: transparent;
+    color: #5b21b6;
+    border: 1px solid transparent;
+    padding: 7px 12px;
+}}
+QPushButton#subtle:hover {{
+    background: {ACCENT_SOFT};
+    border-color: {ACCENT_BORDER};
+}}
+QPushButton#subtle:pressed {{ background: #ddd6fe; }}
+QPushButton#subtle:focus {{ border: 1px solid {ACCENT}; }}
+QPushButton#subtle:disabled {{ color: #a9b3c4; background: transparent; }}
 
 QPushButton#ghost {{
     background: #ffffff;
@@ -129,21 +195,40 @@ QPushButton#ghost {{
     border: 1px solid {ACCENT_BORDER};
 }}
 QPushButton#ghost:hover {{ background: {ACCENT_SOFT}; }}
+QPushButton#ghost:checked {{
+    background: {ACCENT_SOFT};
+    border-color: {ACCENT};
+    color: #4c1d95;
+}}
+QPushButton#ghost:pressed {{ background: #ddd6fe; }}
+QPushButton#ghost:focus {{ border: 1px solid {ACCENT}; }}
+QPushButton#ghost:disabled {{
+    background: #ffffff; color: #a9b3c4; border-color: #e6ecf8;
+}}
 
 QPushButton#neutral {{
     background: #ffffff;
     color: #1a2433;
     border: 1px solid #cbd5e1;
 }}
-QPushButton#neutral:hover {{ background: #f1f5f9; }}
-QPushButton#neutral:disabled {{ color: #9aa6b8; border-color: #e2e8f0; }}
+QPushButton#neutral:hover {{ background: #f1f5f9; border-color: #b6c2d4; }}
+QPushButton#neutral:pressed {{ background: #e7edf6; }}
+QPushButton#neutral:focus {{ border: 1px solid {ACCENT}; }}
+QPushButton#neutral:disabled {{
+    background: #ffffff; color: #9aa6b8; border-color: #e2e8f0;
+}}
 
 QPushButton#danger {{
     background: #fff1f2;
     color: #b91c1c;
     border: 1px solid #fecdd3;
 }}
-QPushButton#danger:hover {{ background: #ffe4e6; }}
+QPushButton#danger:hover {{ background: #ffe4e6; border-color: #fda4af; }}
+QPushButton#danger:pressed {{ background: #fecdd3; }}
+QPushButton#danger:focus {{ border: 1px solid #b91c1c; }}
+QPushButton#danger:disabled {{
+    background: #ffffff; color: #d8a3a3; border-color: #f6e3e3;
+}}
 
 QToolButton {{
     background: #ffffff;
@@ -229,16 +314,22 @@ QTabWidget::pane {{
 QTabBar::tab {{
     background: transparent;
     color: #64748b;
-    padding: 12px 22px;
+    padding: 10px 20px;
     margin-right: 4px;
-    border: none;
-    border-radius: 9px 9px 0 0;
+    border: 1px solid transparent;
+    border-bottom: 2px solid transparent;
+    border-radius: 9px;
 }}
 QTabBar::tab:selected {{
-    color: #ffffff;
-    background: {ACCENT};
+    color: {ACCENT_DARK};
+    background: {ACCENT_SOFT};
+    border-color: {ACCENT_BORDER};
+    font-weight: 600;
 }}
-QTabBar::tab:hover:!selected {{ background: {ACCENT_SOFT}; color: {ACCENT_DARK}; }}
+QTabBar::tab:hover:!selected {{
+    background: #f5f8ff;
+    color: {ACCENT_DARK};
+}}
 
 /* ---------- слайдер ---------- */
 QSlider::groove:horizontal {{ height: 5px; background: #dde6f7; border-radius: 3px; }}

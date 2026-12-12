@@ -234,9 +234,21 @@ def metrics_bar(names: list[str], values: dict[str, list[float]],
     if not names:
         return b""
     metrics = metrics or ("MAE", "MSE", "R²")
-    size = figsize or (max(3.2, 3.4 * len(metrics)),
-                       max(3.0, 0.42 * len(names) + 1.6))
-    fig, axes = plt.subplots(1, len(metrics), figsize=size, squeeze=False)
+    if figsize is not None:
+        size = figsize
+    elif len(metrics) > 2:
+        # Много метрик — сетка 2×N: картинка ближе к квадрату и не
+        # превращается в тонкую полоску в широкой панели.
+        size = (max(6.0, 4.2 * min(2, len(metrics))),
+                max(4.0, 0.40 * len(names) * ((len(metrics) + 1) // 2) + 1.9))
+    else:
+        size = (max(3.2, 3.4 * len(metrics)),
+                max(3.0, 0.42 * len(names) + 1.6))
+    if len(metrics) > 2:
+        rows = (len(metrics) + 1) // 2
+        fig, axes = plt.subplots(rows, 2, figsize=size, squeeze=False)
+    else:
+        fig, axes = plt.subplots(1, len(metrics), figsize=size, squeeze=False)
     axes = axes.ravel()
     for ax, metric in zip(axes, metrics):
         data = values.get(metric, [0.0] * len(names))
@@ -253,6 +265,8 @@ def metrics_bar(names: list[str], values: dict[str, list[float]],
         ax.axvline(0, color="#6b7a90", lw=0.8)
         ax.set_title(metric)
         ax.tick_params(labelsize=8)
+    for ax in axes[len(metrics):]:
+        ax.set_visible(False)
     fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
     fig.suptitle(title)
     return _png(fig)
