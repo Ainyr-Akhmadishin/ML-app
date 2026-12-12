@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import pandas as pd
+import numpy as np
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QBrush, QColor, QFont, QFontMetrics
-from PyQt5.QtWidgets import (QAbstractItemView, QHeaderView, QMessageBox,
+from PyQt5.QtWidgets import (QAbstractItemView, QComboBox, QHeaderView,
+                             QMessageBox,
                              QSizePolicy, QTableWidget, QTableWidgetItem,
                              QVBoxLayout, QWidget)
 
@@ -14,14 +16,22 @@ from .core.ml import (auto_factors, compare_candidates,
                       encode_factors,
                       factor_importance, factor_profile, fill_missing,
                       high_corr_pairs, low_variability, quality_report,
+                      split_parts, class_coverage,
+                      class_balance,
                       train_model, VARIANCE_THRESHOLDS,
-                      MISSING_SHARE_THRESHOLDS)
+                      MISSING_SHARE_THRESHOLDS,
+                      CLASS_SUMMARY_METRICS, CLASS_COUNT_METRICS,
+                      CLASS_MULTI_METRICS, CLASS_BINARY_METRICS,
+                      CLASS_RATE_METRICS, ovr_confusion,
+                      class_ovr_metrics,
+                      build_thresholds, recompute_at_threshold)
 from .core.plots import ANALYSIS_CHARTS
 from .theme import heading
 from .ui_loader import load_ui
 from .widgets.gallery import PlotGallery
 
 ALGOS = ("Линейная регрессия", "Дерево решений")
+CLS_ALGOS = ("Логистическая регрессия", "Дерево классификации")
 CV_STRATEGIES = ("k-fold", "hold-out")
 SCALERS = ("StandardScaler", "MinMaxScaler", "RobustScaler", "Без масштабирования")
 ENCODERS = ("One-Hot", "Ordinal", "Target", "Бинарное")
@@ -30,6 +40,8 @@ FILL_STRATEGIES = ("Авто (медиана / мода)", "Среднее", "М
                    "Мода", "Отдельная категория",
                    "Удалить строки с пропусками")
 METRICS = ("MAE", "MSE", "R²")
+CLS_METRICS = CLASS_MULTI_METRICS
+BINARY_METRICS = CLASS_BINARY_METRICS
 STRONG_SHARE = 10.0
 WEAK_SHARE = 1.0
 STATUS_COL = 5
@@ -123,6 +135,9 @@ class WorkPage(QWidget):
         self._prep_log: list[str] = []
         self._fill_selected: set[str] | None = None
         self._loading_quality = False
+        self._eval_threshold_value: float | None = None
+        self._eval_locked = False
+        self._task_type_seen: str | None = None
 
         load_ui("work_page", self)
 
@@ -137,24 +152,40 @@ class WorkPage(QWidget):
                       self.lbl_quality,
                       self.lbl_factors_table, self.lbl_hypothesis_new,
                       self.lbl_hypothesis_list,
-                      self.lbl_equation, self.lbl_weights,
-                      self.lbl_model_params, self.lbl_metrics, self.lbl_compare,
+                      self.lbl_weights,
+                      self.lbl_model_params, self.lbl_metrics,
+                      self.lbl_compare, self.lbl_eval_hypotheses,
                       self.lbl_cv_title, self.lbl_cv_params, self.lbl_cv_hint,
-                      self.lbl_interp_weights, self.lbl_conclusion):
+                      self.lbl_interp_weights, self.lbl_conclusion,
+                      self.lbl_confusion, self.lbl_predictions,
+                      self.lbl_split_coverage):
             label.setObjectName("section")
             label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-        self.lbl_cv_hint.setObjectName("hint")
-        self.lbl_prep_log.setObjectName("hint")
-        self.lbl_prep_log.setMinimumHeight(30)
 
-        for card in (self.box_model_params, self.box_metrics, self.box_compare,
-                     self.box_cv_params):
+        for card in (self.box_model_params, self.box_cv_params):
             card.setObjectName("card")
         self.box_model_params.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         self.box_cv_params.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
-        for card in (self.box_metrics, self.box_compare):
-            card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
-            card.setMaximumHeight(240)
+        self.box_metrics.setObjectName("card")
+        self.box_metrics.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        self.box_metrics.setMaximumHeight(240)
+        self.box_compare.setObjectName("card")
+        self.box_compare.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.tbl_metrics.setMinimumHeight(0)
+        self.tbl_metrics.setMaximumHeight(16777215)
+        self.tbl_confusion.setMinimumHeight(180)
+        self.tbl_confusion.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.tbl_predictions.setMinimumHeight(140)
+        self.tbl_predictions.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        # Заголовок матрицы и выбор класса — компактно, без растягивания.
+        for label in (self.lbl_confusion, self.lbl_confusion_class):
+            label.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            label.setMinimumWidth(0)
+        self.cmb_confusion_class.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        # Матрица ошибок компактная и прижата к верху своей колонки.
+        self.confusionBox.addStretch(1)
+        self.metricsDetails.setStretch(0, 2)
+        self.metricsDetails.setStretch(1, 3)
 
         self.btn_back.setObjectName("ghost")
         self.btn_build_all.setObjectName("secondary")
@@ -201,22 +232,36 @@ class WorkPage(QWidget):
         self.modelSplitter.setSizes([560, 720])
         self.cvSplitter.setSizes([220, 520])
         self.interpSplitter.setSizes([640, 620])
-        self.evalSplitter.setStretchFactor(0, 1)
-        self.evalSplitter.setStretchFactor(1, 1)
-        self.evalSplitter.setSizes([620, 620])
 
         self.datasetLayout.setStretch(2, 3)
         self.datasetLayout.setStretch(4, 2)
-        self.evalLayout.setStretch(2, 1)
+        # Оценка: модель, карточки метрик/сравнения, порог, матрица, гипотезы.
+        self.evalSplitter.setStretchFactor(0, 1)
+        self.evalSplitter.setStretchFactor(1, 1)
+        self.evalSplitter.setSizes([620, 620])
+        self.evalLayout.setStretch(4, 1)
 
         for key, label, _needs_target in ANALYSIS_CHARTS:
             self.cmb_chart.addItem(label, key)
+
+        self._eda_balance_gallery = self._attach_gallery(
+            self.edaBalanceGalleryHost)
+        self.lbl_eda_balance_summary.setObjectName("hint")
+        self.lbl_eda_balance_summary.setWordWrap(True)
+        self.lbl_eda_balance_summary.setTextInteractionFlags(
+            Qt.TextSelectableByMouse)
+        self.lbl_eda_balance_summary.setSizePolicy(QSizePolicy.Ignored,
+                                                   QSizePolicy.Preferred)
+        self.lbl_eda_balance_target.setObjectName("pill")
+        self.edaStack.setCurrentWidget(self.page_eda_main)
 
         self._prepare_interface()
 
         self.btn_back.clicked.connect(self.on_back)
         self.btn_build.clicked.connect(self.build_chart)
         self.btn_build_all.clicked.connect(self.build_all_for_feature)
+        self.btn_eda_balance.clicked.connect(self.open_eda_balance)
+        self.btn_eda_balance_back.clicked.connect(self.close_eda_balance)
         self.btn_fill.clicked.connect(self.apply_fill)
         self.btn_drop_corr.clicked.connect(self.apply_drop_corr)
         self.btn_drop_var.clicked.connect(self.apply_drop_var)
@@ -251,9 +296,27 @@ class WorkPage(QWidget):
         self.btn_load_model.clicked.connect(self.show_saved_model)
         self.cmb_interp_model.currentIndexChanged.connect(self.show_saved_model)
         self.btn_group_chart.clicked.connect(self.build_group_chart)
-        self.cmb_eval_model.currentIndexChanged.connect(self.show_eval_model)
+        self.cmb_eval_model.currentIndexChanged.connect(
+            self._on_eval_model_changed)
+        self.cmb_eval_metric.currentTextChanged.connect(self._on_eval_metric_changed)
+        self.cmb_eval_threshold.currentTextChanged.connect(
+            self._on_eval_threshold_changed)
+        self.cmb_confusion_class.currentTextChanged.connect(
+            self._on_confusion_class_changed)
+        self.btn_eval_test.clicked.connect(self._show_eval_result)
+        self.btn_eval_back.clicked.connect(self._back_to_pick)
         self.tbl_hypotheses.itemSelectionChanged.connect(self._on_hypothesis_selected)
         self.cmb_f_encoder.currentTextChanged.connect(self._sync_encoder_labels)
+        # Предпросмотр классов по выборкам пересчитывается без обучения.
+        for spin in (self.spn_train, self.spn_val, self.spn_seed):
+            spin.valueChanged.connect(self._refresh_split_preview)
+        self.tbl_split_coverage.setSizePolicy(QSizePolicy.Fixed,
+                                              QSizePolicy.Fixed)
+        self.tbl_split_coverage.setMinimumWidth(260)
+        self.tbl_split_coverage.setMaximumHeight(170)
+        self.lbl_split_warning.setStyleSheet("color: #b45309;")
+        self.lbl_split_warning.setSizePolicy(QSizePolicy.Preferred,
+                                             QSizePolicy.Fixed)
 
     @staticmethod
     def _attach_gallery(host) -> PlotGallery:
@@ -281,10 +344,10 @@ class WorkPage(QWidget):
             _balance_columns(self.tbl_candidates)
 
     def _prepare_interface(self) -> None:
-        self.cmb_algo.addItems(ALGOS)
+        self.cmb_eval_metric.addItems(CLASS_BINARY_METRICS)
+        self.cmb_eval_threshold.addItems(["0.5000"])
         self.cmb_scaler.addItems(SCALERS)
         self.cmb_f_encoder.addItems(ENCODERS)
-        self.cmb_cv_algo.addItems(ALGOS)
         self.cmb_cv_scaler.addItems(SCALERS)
         self.cmb_cv_encoder.addItems(ENCODERS)
         self.cmb_cv_strategy.addItems(CV_STRATEGIES)
@@ -310,10 +373,12 @@ class WorkPage(QWidget):
             lambda text: self._sync_tree_controls(text, self._cv_tree_widgets))
         self.cmb_cv_strategy.currentTextChanged.connect(
             self._sync_cv_strategy)
+        self._sync_cv_strategy(self.cmb_cv_strategy.currentText())
+        self._sync_task_algo()
+        self._sync_task_visibility()
         self._sync_tree_controls(self.cmb_algo.currentText(), self._tree_widgets)
         self._sync_tree_controls(self.cmb_cv_algo.currentText(),
                                  self._cv_tree_widgets)
-        self._sync_cv_strategy(self.cmb_cv_strategy.currentText())
 
         self.lbl_h_object.setObjectName("section")
 
@@ -351,6 +416,8 @@ class WorkPage(QWidget):
             Qt.ScrollBarAlwaysOff)
         self.tbl_eval_hypotheses.itemChanged.connect(
             self._on_eval_hypothesis_changed)
+        _set_headers(self.tbl_compare, ["Модель", *METRICS])
+        self.tbl_compare.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         _set_headers(self.tbl_quality,
                      ["✓", "Признак", "Тип", "Проп.", "r",
                       "Изменчивость", "Проблема"])
@@ -390,7 +457,10 @@ class WorkPage(QWidget):
         self.tbl_weights.setColumnWidth(3, 65)
         _set_headers(self.tbl_metrics, ["Метрика", "Train", "Валидация", "Test",
                                         "95 % ДИ (test)"])
-        _set_headers(self.tbl_compare, ["Модель", "MAE", "MSE", "R²"])
+        _set_headers(self.tbl_confusion, ["Факт \\ Прогноз"])
+        _set_headers(self.tbl_predictions, ["Факт", "Прогноз", "Вероятность класса"])
+        for table in (self.tbl_confusion, self.tbl_predictions):
+            table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         _set_headers(self.tbl_candidates,
                      ["Название", "Алгоритм", "Масштаб", "Кодирование",
                       "train/val · схема", "seed", "MAE", "MSE", "R²"])
@@ -427,6 +497,7 @@ class WorkPage(QWidget):
             self._fill_candidates_chart()
             self.modelStack.setCurrentWidget(self.page_train)
         self.lbl_target.setText(f"Цель: {self.state.target or '—'}")
+        self._sync_task_type()
         self._refresh_dataset()
         self._refresh_prep()
         self._refresh_eda()
@@ -895,6 +966,71 @@ class WorkPage(QWidget):
             QMessageBox.warning(self, "Графики",
                                 "Не удалось построить графики:\n" + "\n".join(errors))
 
+    def open_eda_balance(self) -> None:
+        """Подвкладка «Дисбаланс классов» — только для классификации."""
+        if getattr(self.state, "task_type", "") != "Классификация":
+            QMessageBox.information(
+                self, "Дисбаланс классов",
+                "Проверка дисбаланса доступна только для задачи "
+                "классификации.")
+            return
+        self.edaStack.setCurrentWidget(self.page_eda_balance)
+        self._build_eda_balance_chart()
+
+    def close_eda_balance(self) -> None:
+        self.edaStack.setCurrentWidget(self.page_eda_main)
+
+    def _build_eda_balance_chart(self) -> None:
+        """График и текстовая сводка о дисбалансе классов цели."""
+        target = self.state.target
+        df = self.state.df
+        if not target or target not in (df.columns if df is not None else []):
+            self._eda_balance_gallery.show_message(
+                "Сначала выберите целевую переменную.")
+            self.lbl_eda_balance_summary.setText("")
+            self.lbl_eda_balance_target.setText("Цель: —")
+            return
+
+        self.lbl_eda_balance_target.setText(f"Цель: {target}")
+        try:
+            data = plots.class_balance(df, target)
+        except Exception as exc:
+            self._eda_balance_gallery.show_message(str(exc))
+            self.lbl_eda_balance_summary.setText("")
+            return
+        self._eda_balance_gallery.show_single(data)
+
+        balance = class_balance(df[target])
+        counts = balance.get("counts") or {}
+        if not counts:
+            self.lbl_eda_balance_summary.setText(
+                "В целевой переменной нет значений.")
+            return
+        total = sum(int(v) for v in counts.values())
+        big_name, big = max(counts.items(), key=lambda kv: kv[1])
+        small_name, small = min(counts.items(), key=lambda kv: kv[1])
+        ratio = float(balance.get("ratio", 1.0))
+        imbalanced = bool(balance.get("imbalanced"))
+
+        text = (f"Классов: {len(counts)}, объектов: {total}. "
+                f"Крупнейший «{big_name}» — {big} "
+                f"({big / max(1, total) * 100:.1f} %), "
+                f"мельчайший «{small_name}» — {small} "
+                f"({small / max(1, total) * 100:.2f} %). "
+                f"Отношение {ratio:.1f}:1.")
+        if imbalanced:
+            text += (" Дисбаланс присутствует: accuracy не информативна, "
+                     "смотрите macro-F1 и recall по каждому классу. "
+                     "Классы с единицами объектов на тесте не оцениваются "
+                     "устойчиво — их стоит объединить или добрать данные. "
+                     "При обучении можно включить «Учитывать дисбаланс "
+                     "классов» на вкладке «Модели».")
+        else:
+            text += " Заметного дисбаланса нет (порог 2:1)."
+        self.lbl_eda_balance_summary.setText(text)
+        self.lbl_eda_balance_summary.setStyleSheet(
+            "color: #b45309;" if imbalanced else "color: #2f6f4e;")
+
     def _refresh_lists(self) -> None:
         df = self.state.df
         if df is None or df.empty:
@@ -1049,6 +1185,7 @@ class WorkPage(QWidget):
             table.setItem(r, FACTOR_CHECKS, check)
         self._loading_factors = False
         self._fit_name_column()
+        self._refresh_split_preview()
 
     def _fit_name_column(self) -> None:
         table = self.tbl_factors
@@ -1095,9 +1232,293 @@ class WorkPage(QWidget):
     @staticmethod
     def _sync_tree_controls(algo: str, widgets: list) -> None:
         """Параметры дерева видны только для дерева решений."""
-        show = algo == "Дерево решений"
+        show = "Дерево" in str(algo)
         for widget in widgets:
             widget.setVisible(show)
+
+    def _on_task_choice_changed(self, task: str) -> None:
+        """Тип задачи приходит с начальной страницы: видимость и алгоритмы."""
+        previous = getattr(self, "_task_type_seen", None)
+        self._task_type_seen = task
+        if previous is not None and previous != task:
+            # Модель обучалась под другой тип задачи — она не применима.
+            self._model_result = None
+            self._eval_threshold_value = None
+            self._eval_locked = False
+            for widget in (self.tbl_confusion, self.tbl_predictions):
+                self._reset_table(widget)
+        self.state.task_type = task
+        self._sync_task_visibility()
+        self._sync_task_algo()
+        self._refresh_task_tables()
+
+    def _sync_task_visibility(self) -> None:
+        """Порог/метрика и валидация зависят от типа задачи с начальной страницы."""
+        classification = getattr(self.state, "task_type", "Регрессия") == "Классификация"
+        self.lbl_title.setText("Решение задачи классификации" if classification
+                               else "Решение задачи регрессии")
+        self.cmb_eval_metric.setVisible(classification)
+        self.lbl_eval_metric.setVisible(classification)
+        if not classification:
+            # В регрессии классификационных метрик в списке быть не должно.
+            for combo in (self.cmb_eval_metric, self.cmb_confusion_class):
+                combo.blockSignals(True)
+                combo.clear()
+                combo.blockSignals(False)
+        for widget in (self.lbl_eval_threshold, self.cmb_eval_threshold):
+            widget.setVisible(classification)
+        self.btn_eval_test.setVisible(classification and not self._eval_locked)
+        self.btn_eval_back.setVisible(classification and self._eval_locked)
+        # Стадия «Оценки»: до теста — матрица/вероятности, после — гипотезы/график.
+        self._sync_eval_stage()
+        # В регрессии валидационная выборка не используется.
+        for widget in (self.lbl_m_val, self.spn_val):
+            widget.setVisible(classification)
+        # Предпросмотр классов по выборкам — только для классификации.
+        for widget in (self.lbl_split_coverage, self.tbl_split_coverage):
+            widget.setVisible(classification)
+        if not classification:
+            self.tbl_split_coverage.setRowCount(0)
+            self.lbl_split_warning.setText("")
+            self.lbl_split_warning.setVisible(False)
+        self.lbl_metrics.setVisible(True)
+        self.tbl_metrics.setVisible(True)
+        # Комбобоксы не должны раздвигать вкладку длинными названиями метрик.
+        for combo, length in ((self.cmb_eval_metric, 22),
+                              (self.cmb_eval_model, 26),
+                              (self.cmb_eval_threshold, 8)):
+            combo.setSizeAdjustPolicy(
+                QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(length)
+        # Длинная строка «метрика · порог · …» не должна раздвигать вкладку.
+        self.lbl_metrics.setWordWrap(False)
+        self.lbl_metrics.setMinimumWidth(0)
+        self.lbl_metrics.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.lbl_metrics.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.lbl_result_threshold.setWordWrap(True)
+        self.lbl_result_threshold.setSizePolicy(QSizePolicy.Ignored,
+                                                QSizePolicy.Preferred)
+        # Таблица по классам убрана; селектор класса нужен только многоклассу.
+        if not classification:
+            # В регрессии нет матрицы ошибок и вероятностей классов — убираем
+            # остатки классификационного вида после переключения задачи.
+            self._reset_table(self.tbl_confusion)
+            self._reset_table(self.tbl_predictions)
+            self._set_classification_blocks_visible(False)
+            self.lbl_result_threshold.setText("")
+        self._sync_confusion_class_visibility()
+        self._refresh_split_preview()
+        self._sync_eda_balance_visibility(classification)
+
+        # Взвешивание классов: только классификация.
+        # Подсказка с фактическим дисбалансом ставится в _sync_balanced_hint.
+        for widget in (self.chk_balanced, self.lbl_balanced_hint):
+            widget.setVisible(classification)
+        if not classification:
+            self.chk_balanced.setChecked(False)
+
+    def _sync_eda_balance_visibility(self, classification: bool) -> None:
+        """Проверка дисбаланса — только для классификации."""
+        self.btn_eda_balance.setVisible(classification)
+        if not classification:
+            self.edaStack.setCurrentWidget(self.page_eda_main)
+            self.lbl_eda_balance_summary.setText("")
+            self.lbl_eda_balance_target.setText("Цель: —")
+
+    def _sync_confusion_class_visibility(self) -> None:
+        """Селектор класса матрицы ошибок виден только для многокласса."""
+        source = self._eval_source()
+        multi = (getattr(self.state, "task_type", "") == "Классификация"
+                 and source and not bool(source.get("binary", True)))
+        self.lbl_confusion_class.setVisible(bool(multi))
+        self.cmb_confusion_class.setVisible(bool(multi))
+
+    def _rebuild_class_choices(self, classes: list | None) -> None:
+        """Список классов для поочерёдного просмотра матриц ошибок."""
+        current = self.cmb_confusion_class.currentText()
+        self.cmb_confusion_class.blockSignals(True)
+        self.cmb_confusion_class.clear()
+        self.cmb_confusion_class.addItems([str(c) for c in (classes or [])])
+        idx = self.cmb_confusion_class.findText(current)
+        self.cmb_confusion_class.setCurrentIndex(max(0, idx))
+        self.cmb_confusion_class.blockSignals(False)
+
+    def _rebuild_metric_choices(self, binary: bool | None = None) -> None:
+        """Список метрик зависит от бинарной/многоклассовой задачи."""
+        current = self.cmb_eval_metric.currentText()
+        if binary is None:
+            source = self._model_result or {}
+            binary = bool(source.get("binary", True))
+        names = CLASS_BINARY_METRICS if binary else CLASS_MULTI_METRICS
+        self.cmb_eval_metric.blockSignals(True)
+        self.cmb_eval_metric.clear()
+        self.cmb_eval_metric.addItems(names)
+        idx = self.cmb_eval_metric.findText(current)
+        if idx < 0:
+            idx = self.cmb_eval_metric.findText("F1")
+        self.cmb_eval_metric.setCurrentIndex(max(0, idx))
+        self.cmb_eval_metric.blockSignals(False)
+
+    def _sync_task_algo(self) -> None:
+        """Алгоритмы обучения соответствуют типу задачи."""
+        if not hasattr(self, "_tree_widgets"):
+            return
+        task = getattr(self.state, "task_type", "Регрессия")
+        algos = CLS_ALGOS if task == "Классификация" else ALGOS
+        for combo in (self.cmb_algo, self.cmb_cv_algo):
+            current = combo.currentText()
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItems(algos)
+            idx = combo.findText(current)
+            combo.setCurrentIndex(idx if idx >= 0 else 0)
+            combo.blockSignals(False)
+        self._sync_tree_controls(self.cmb_algo.currentText(), self._tree_widgets)
+        self._sync_tree_controls(self.cmb_cv_algo.currentText(),
+                                 self._cv_tree_widgets)
+
+    def _refresh_split_preview(self, *_args) -> None:
+        """Предпросмотр «класс × выборка» по текущим долям и seed.
+
+        Считается тем же split_parts, что и обучение, поэтому предпросмотр
+        совпадает с фактическим делением. Для регрессии блок скрыт.
+        """
+        classification = (getattr(self.state, "task_type", "")
+                          == "Классификация")
+        for widget in (self.lbl_split_coverage, self.tbl_split_coverage,
+                       self.lbl_split_warning):
+            widget.setVisible(classification)
+        if not classification:
+            self.tbl_split_coverage.setRowCount(0)
+            self.lbl_split_warning.setText("")
+            self._sync_balanced_hint()
+            return
+        df = self.state.df
+        target = self.state.target
+        if df is None or df.empty or not target or target not in df.columns:
+            self._fill_coverage_table(None)
+            self.lbl_split_warning.setVisible(False)
+            self._sync_balanced_hint()
+            return
+        factors = self._selected_factors()
+        if not factors and self.chk_auto_factors.isChecked():
+            factors = list(self._auto_chosen)
+            if not factors:
+                factors = auto_factors(df, target,
+                                       _clean_factors(df.columns, target),
+                                       self._threshold_value())
+        if not factors:
+            self._fill_coverage_table(None)
+            self.lbl_split_warning.setText(
+                "Отметьте факторы, чтобы увидеть распределение классов.")
+            self.lbl_split_warning.setVisible(True)
+            return
+        try:
+            parts = split_parts(
+                df, target, factors,
+                train_share=self.spn_train.value(),
+                val_share=self.spn_val.value(),
+                seed=self.spn_seed.value(),
+                task="Классификация")
+        except Exception as exc:
+            self._fill_coverage_table(None)
+            self.lbl_split_warning.setText(str(exc))
+            self.lbl_split_warning.setVisible(True)
+            return
+        coverage = class_coverage(parts)
+        self._fill_coverage_table(coverage)
+        missing = coverage.get("missing") or []
+        if missing:
+            item = missing[0]
+            text = f"Класс «{item['class']}» отсутствует в {item['part']}"
+            if len(missing) > 1:
+                text += f" (и ещё {len(missing) - 1})"
+            self.lbl_split_warning.setText(text)
+            self.lbl_split_warning.setVisible(True)
+        else:
+            self.lbl_split_warning.setText("")
+            self.lbl_split_warning.setVisible(False)
+        self._sync_balanced_hint()
+
+    def _sync_balanced_hint(self) -> None:
+        """Подсказка у галочки взвешивания: есть ли дисбаланс и насколько."""
+        base = ("Редким классам назначается больший вес: n / (число классов × "
+                "частота). Модель перестаёт игнорировать малочисленные классы. "
+                "Accuracy может снизиться, зато растут macro-F1 и recall по "
+                "редким классам. Работает для логистической регрессии и дерева "
+                "решений; учитывается и при кросс-валидации.")
+        self.chk_balanced.setToolTip(base)
+        classification = (getattr(self.state, "task_type", "")
+                          == "Классификация")
+        df = self.state.df
+        target = self.state.target
+        if (not classification or df is None or df.empty or not target
+                or target not in df.columns):
+            self.lbl_balanced_hint.setText("веса: n / (классы × частота)")
+            self.lbl_balanced_hint.setStyleSheet("")
+            self.lbl_balanced_hint.setToolTip(base)
+            return
+        balance = class_balance(df[target])
+        ratio = float(balance.get("ratio", 1.0))
+        if balance.get("imbalanced"):
+            text = (f"Дисбаланс {ratio:.1f}:1 — включите взвешивание, "
+                    "если не хотите, чтобы модель игнорировала редкие классы.")
+            self.lbl_balanced_hint.setText(f"дисбаланс {ratio:.1f}:1")
+            self.lbl_balanced_hint.setStyleSheet("color: #b45309;")
+        else:
+            text = (f"Дисбаланса нет (отношение {ratio:.1f}:1) — "
+                    "взвешивание обычно не требуется.")
+            self.lbl_balanced_hint.setText(f"баланс {ratio:.1f}:1")
+            self.lbl_balanced_hint.setStyleSheet("color: #2f6f4e;")
+        self.lbl_balanced_hint.setToolTip(base + "\n\n" + text)
+
+    def _fill_coverage_table(self, coverage: dict | None,
+                             table: QTableWidget | None = None) -> None:
+        """Таблица «класс × выборка»; нули красным."""
+        table = table if table is not None else self.tbl_split_coverage
+        names = ["train", "val", "test"]
+        titles = {"train": "Train", "val": "Val", "test": "Test"}
+        available = (coverage or {}).get("parts") or []
+        headers = ["Класс"] + [titles[name] for name in names
+                               if name in available]
+        _set_headers(table, headers)
+        labels = (coverage or {}).get("labels") or []
+        counts = (coverage or {}).get("counts") or {}
+        table.setRowCount(len(labels))
+        for row, label in enumerate(labels):
+            table.setItem(row, 0, QTableWidgetItem(str(label)))
+            for col, name in enumerate([n for n in names if n in available],
+                                       start=1):
+                value = int(counts.get(label, {}).get(name, 0))
+                item = QTableWidgetItem(str(value))
+                if value == 0:
+                    item.setForeground(QBrush(QColor("#b91c1c")))
+                    item.setBackground(QBrush(QColor("#fee2e2")))
+                table.setItem(row, col, item)
+        header = table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.Interactive)
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        table.setColumnWidth(0, 140)
+        for col in range(1, table.columnCount()):
+            table.setColumnWidth(col, 70)
+        table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._fit_table_height(table)
+
+    def _refresh_task_tables(self) -> None:
+        """Обновляет таблицы метрик и сравнения под выбранный тип задачи."""
+        if not hasattr(self, "tbl_metrics"):
+            return
+        self._fill_metrics_table()
+        self.show_eval_model()
+        task_id = self.state.task_id
+        models = self.state.db.list_models(task_id) if task_id else []
+        self._fill_eval_compare(models)
+        self._build_eval_charts()
+
+    def _sync_task_type(self) -> None:
+        """Приводит панель модели к типу задачи, выбранному на начальной странице."""
+        task = getattr(self.state, "task_type", "Регрессия")
+        self._on_task_choice_changed(task)
 
     def _sync_cv_strategy(self, strategy: str) -> None:
         """Для hold-out число фолдов не используется."""
@@ -1146,6 +1567,7 @@ class WorkPage(QWidget):
         self.state.factors = self._selected_factors()
         if kind == "child" and source:
             self._sync_group_mark(source)
+        self._refresh_split_preview()
 
     def _sync_group_mark(self, source: str) -> None:
         columns = self._encoded_groups.get(source, [])
@@ -1486,14 +1908,181 @@ class WorkPage(QWidget):
         if status is not None:
             status.setText(verdict or "не проверена")
 
+    def _metric_names(self) -> tuple[str, ...]:
+        task = getattr(self.state, "task_type", "Регрессия")
+        return CLASS_SUMMARY_METRICS if task == "Классификация" else METRICS
+
+    def _fill_thresholds(self, values, current: float | None = None) -> None:
+        """Список порогов из вероятностей объектов на тесте."""
+        combo = self.cmb_eval_threshold
+        wanted = (f"{float(current):.4f}" if current is not None
+                  else combo.currentText())
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItems([f"{float(v):.4f}" for v in (values or [0.5])])
+        idx = combo.findText(wanted)
+        if idx < 0:
+            idx = combo.findText("0.5000")
+        combo.setCurrentIndex(max(0, idx))
+        combo.blockSignals(False)
+
+    def _eval_threshold(self) -> float | None:
+        """Выбранный в «Оценке» порог; None — порог модели по умолчанию."""
+        if getattr(self.state, "task_type", "Регрессия") != "Классификация":
+            return None
+        text = self.cmb_eval_threshold.currentText().strip()
+        try:
+            return float(text.replace(",", "."))
+        except ValueError:
+            return None
+
+    def _on_eval_threshold_changed(self, *_args) -> None:
+        """Смена порога пересчитывает оценки по сохранённым вероятностям."""
+        if getattr(self.state, "task_type", "") != "Классификация":
+            return
+        self._eval_threshold_value = self._eval_threshold()
+        self._refresh_eval_view()
+
+    def _on_eval_metric_changed(self, *_args) -> None:
+        """Смена метрики просто перерисовывает оценки."""
+        if getattr(self.state, "task_type", "") != "Классификация":
+            return
+        self._refresh_eval_view()
+
+    def _on_confusion_class_changed(self, *_args) -> None:
+        """Смена класса перерисовывает матрицу ошибок без пересчёта порога."""
+        if getattr(self.state, "task_type", "") != "Классификация":
+            return
+        source = self._eval_source()
+        if not source:
+            return
+        self._show_eval_classification(source)
+
+    def _refresh_eval_view(self) -> None:
+        """Показывает либо подбор (валидация), либо итог (тест)."""
+        source = self._eval_source()
+        if not source:
+            self._fill_metrics_table()
+            self._build_eval_charts()
+            return
+        self._show_eval_classification(source)
+        if self._eval_locked:
+            self._build_eval_charts()
+
+    def _eval_source(self) -> dict:
+        """Источник для «Оценки»: сохранённая модель или только что обученная."""
+        model_id = self.cmb_eval_model.currentData()
+        if model_id is None and self._model_result:
+            return self._model_result
+        if model_id is not None:
+            record = self.state.db.load_model(model_id)
+            if record:
+                return record
+        return self._model_result or {}
+
+    def _show_eval_result(self) -> None:
+        """Кнопка «Проверить на тесте»: фиксируем порог и показываем тест."""
+        if getattr(self.state, "task_type", "") != "Классификация":
+            return
+        if not self._eval_source():
+            return
+        self._eval_threshold_value = self._eval_threshold()
+        self._eval_locked = True
+        self.btn_eval_test.setVisible(False)
+        self.btn_eval_back.setVisible(True)
+        threshold = self._eval_threshold_value
+        self.lbl_result_threshold.setText(
+            "" if threshold is None else f"Итог на тесте при пороге {threshold:.4f}")
+        self._sync_eval_stage()
+        self._build_eval_charts()
+        self._refresh_eval_view()
+
+    def _back_to_pick(self) -> None:
+        """Возврат к подбору порога (тест снова скрыт)."""
+        self._eval_locked = False
+        self.btn_eval_test.setVisible(True)
+        self.btn_eval_back.setVisible(False)
+        self.lbl_result_threshold.setText("")
+        self._sync_eval_stage()
+        self._refresh_eval_view()
+
+    def _sync_eval_stage(self) -> None:
+        """Подбор порога показывает матрицу/вероятности, тест — гипотезы/график."""
+        classification = getattr(self.state, "task_type", "") == "Классификация"
+        # Сравнение моделей и гипотезы/график — только для итога на тесте.
+        show_test = classification and self._eval_locked
+        self.box_compare.setVisible(not classification or show_test)
+        self.evalSplitter.setVisible(not classification or show_test)
+        details = classification and not self._eval_locked
+        for widget in (self.lbl_confusion, self.tbl_confusion,
+                       self.lbl_predictions, self.tbl_predictions):
+            widget.setVisible(details)
+        if not details:
+            self.lbl_confusion_class.setVisible(False)
+            self.cmb_confusion_class.setVisible(False)
+        else:
+            self._sync_confusion_class_visibility()
+
+    def _eval_rows(self, source: dict) -> tuple[list[dict], str]:
+        """Строки вероятностей и подпись выборки.
+
+        Подбор использует ТОЛЬКО валидацию, итог — только тест. Если
+        валидационной выборки нет, подбор не подменяется тестом: возвращается
+        пустой список и метка «val», а интерфейс показывает «валидация не задана».
+        """
+        if self._eval_locked:
+            return source.get("predictions") or [], "test"
+        return source.get("val_predictions") or [], "val"
+
+    @staticmethod
+    def _format_metric(table: QTableWidget, row: int, col: int, value,
+                       metric: str) -> None:
+        if value is None:
+            text = "—"
+        elif metric in CLASS_COUNT_METRICS:
+            text = f"{int(round(float(value)))}"
+        else:
+            text = f"{float(value):.4f}"
+        table.setItem(row, col, QTableWidgetItem(text))
+
+    @staticmethod
+    def _fit_table_height(table: QTableWidget) -> None:
+        """Высота таблицы — по числу строк: без пустого места и без обрезки."""
+        row_h = table.verticalHeader().defaultSectionSize() or 28
+        header_h = table.horizontalHeader().height() or 26
+        table.setFixedHeight(header_h + row_h * max(1, table.rowCount()) + 6)
+        table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
     def _fill_metrics_table(self) -> None:
-        self.lbl_metrics.setText("Метрики качества")
+        task = getattr(self.state, "task_type", "Регрессия")
         table = self.tbl_metrics
-        table.setRowCount(len(METRICS))
-        for r, metric in enumerate(METRICS):
+        self.lbl_metrics.setText("Метрики качества")
+        if task == "Классификация":
+            header = ["Метрика", "Test"] if self._eval_locked else ["Метрика", "Валидация"]
+            _set_headers(table, header)
+            for c in range(table.columnCount()):
+                table.setColumnWidth(c, 160)
+            table.setRowCount(0)
+            self._fit_metrics_table(table)
+            self.tbl_confusion.setRowCount(0)
+            self.tbl_confusion.setColumnCount(0)
+            self.tbl_predictions.setRowCount(0)
+            self.tbl_predictions.setColumnCount(0)
+            return
+        _set_headers(table, ["Метрика", "Train", "Валидация", "Test",
+                             "95 % ДИ (test)"])
+        names = self._metric_names()
+        table.setRowCount(len(names))
+        for r, metric in enumerate(names):
             table.setItem(r, 0, QTableWidgetItem(metric))
             for c in (1, 2, 3, 4):
                 table.setItem(r, c, QTableWidgetItem("—"))
+        self._fit_table_height(table)
+        self.tbl_confusion.setRowCount(0)
+        self.tbl_confusion.setColumnCount(0)
+        self.tbl_predictions.setRowCount(0)
+        self.tbl_predictions.setColumnCount(0)
+        self._set_classification_blocks_visible(False)
 
     def _current_factors(self) -> list[str] | None:
         """Факторы для обучения: выбранные вручную или подобранные «Авто»."""
@@ -1532,13 +2121,70 @@ class WorkPage(QWidget):
                 tree_params=self._tree_params(
                     self.spn_tree_depth, self.spn_tree_split,
                     self.spn_tree_leaf, self.spn_tree_leaves),
+                task=getattr(state, "task_type", "Регрессия"),
+                balanced=self.chk_balanced.isChecked(),
             )
         except Exception as exc:
             QMessageBox.warning(self, "Модель", str(exc))
             return
 
         self._model_result = result
+        if getattr(state, "task_type", "") == "Классификация":
+            self._eval_locked = False
+            self.btn_eval_test.setVisible(True)
+            self.btn_eval_back.setVisible(False)
+            self.lbl_result_threshold.setText("")
+            self._select_current_model()
+            self._rebuild_metric_choices(binary=bool(result.get("binary", True)))
+            self._prepare_thresholds_from(result)
+            self._eval_threshold_value = self._eval_threshold()
+            self.show_eval_model()
+        else:
+            self._fill_regression_metrics(result)
         self._show_model(result)
+
+    def _prepare_thresholds_from(self, result: dict) -> None:
+        """Список порогов из вероятностей валидации; без неё — из теста."""
+        rows = result.get("val_predictions") or []
+        if not rows:
+            rows = result.get("predictions") or []
+        threshold = result.get("threshold")
+        threshold = 0.5 if threshold is None else float(threshold)
+        proba = [row.get("proba") for row in rows if row.get("proba") is not None]
+        binary = bool(result.get("binary", True))
+        if proba:
+            values = build_thresholds(np.asarray(proba, dtype=float), binary=binary)
+        else:
+            values = list(result.get("thresholds") or [])
+        values = sorted({*(float(v) for v in values), round(threshold, 4)})
+        if not values:
+            values = [0.5]
+        self._fill_thresholds(values, threshold)
+
+    def _select_current_model(self) -> None:
+        """Помечает в списке только что обученную модель как источник «Оценки»."""
+        combo = self.cmb_eval_model
+        combo.blockSignals(True)
+        if combo.findData(None) < 0:
+            combo.insertItem(0, "Текущая модель (не сохранена)", None)
+        combo.setCurrentIndex(0)
+        combo.blockSignals(False)
+
+    def _on_eval_model_changed(self, *_args) -> None:
+        """Выбрана модель — перестраиваем список порогов и метрик."""
+        self._eval_locked = False
+        self.btn_eval_test.setVisible(True)
+        self.btn_eval_back.setVisible(False)
+        self.lbl_result_threshold.setText("")
+        if getattr(self.state, "task_type", "") != "Классификация":
+            self.show_eval_model()
+            return
+        record = self._eval_source()
+        if record and self._is_classification(record):
+            self._rebuild_metric_choices(binary=bool(record.get("binary", True)))
+            self._prepare_thresholds_from(record)
+        self._eval_threshold_value = self._eval_threshold()
+        self.show_eval_model()
 
     def open_cv_mode(self) -> None:
         """Открывает подбор: нижняя панель заменяется рабочим столом кросс-валидации."""
@@ -1596,6 +2242,8 @@ class WorkPage(QWidget):
                 state.df, state.target, factors, [config],
                 folds=self.spn_cv_folds.value(),
                 strategy=self.cmb_cv_strategy.currentText(),
+                task=getattr(state, "task_type", "Регрессия"),
+                balanced=self.chk_balanced.isChecked(),
             )[0]
         except Exception as exc:
             QMessageBox.warning(self, "Модель", str(exc))
@@ -1641,11 +2289,21 @@ class WorkPage(QWidget):
     def _fill_candidates_table(self) -> None:
         table = self.tbl_candidates
         results = self._cv_results
+        names = self._metric_names()
+        _set_headers(table, ["Название", "Алгоритм", "Масштаб", "Кодирование",
+                             "train/val · схема", "seed", *names])
         table.blockSignals(True)
         table.setRowCount(len(results))
-        best = (min(range(len(results)),
-                    key=lambda i: results[i]["metrics"]["MAE"][0])
-                if results else -1)
+        main = "F1" if "F1" in names else ("Accuracy" if "Accuracy" in names
+                                           else "MAE")
+        if main in ("MAE", "MSE"):
+            best = (min(range(len(results)),
+                        key=lambda i: results[i]["metrics"][main][0])
+                    if results else -1)
+        else:
+            best = (max(range(len(results)),
+                        key=lambda i: results[i]["metrics"][main][0])
+                    if results else -1)
         for r, item in enumerate(results):
             cells = [
                 item.get("name", ""),
@@ -1654,9 +2312,10 @@ class WorkPage(QWidget):
                 item["encoder"],
                 (f"{item['train_share']:.2f}/{item['val_share']:.2f} · "
                  + ("hold-out" if item.get("strategy") == "hold-out"
-                    else f"{item['folds']}-fold")),
+                    else f"{item['folds']}-fold")
+                 + (" · взвеш." if item.get("balanced") else "")),
                 str(item["seed"]),
-                *(f"{item['metrics'][m][0]:.4f}" for m in METRICS),
+                *(f"{item['metrics'][m][0]:.4f}" for m in names),
             ]
             for c, text in enumerate(cells):
                 cell = QTableWidgetItem(text)
@@ -1699,16 +2358,21 @@ class WorkPage(QWidget):
             self.cv_gallery.clear()
             return
         names = [item.get("name") or item["algo"] for item in results]
+        available = set(results[0]["metrics"].keys())
+        metric_list = (CLASS_SUMMARY_METRICS
+                       if "Accuracy" in available else METRICS)
         values = {metric: [item["metrics"][metric][0] for item in results]
-                  for metric in METRICS}
+                  for metric in metric_list}
         intervals = {metric: [(item["metrics"][metric][0] - item["metrics"][metric][1],
                                item["metrics"][metric][0] + item["metrics"][metric][1])
                               for item in results]
-                     for metric in METRICS}
+                     for metric in metric_list}
         self.cv_gallery.show_single(
             plots.metrics_bar(names, values, intervals,
                               "Кандидаты (train+val)",
-                              figsize=(14.0, max(3.4, 0.30 * len(results) + 1.2))),
+                              figsize=(max(3.4, 3.4 * len(metric_list)),
+                                       max(3.4, 0.30 * len(results) + 1.2)),
+                              metrics=metric_list),
             "Сравнение кандидатов на train+val")
 
     def _on_candidate_selected(self) -> None:
@@ -1731,6 +2395,7 @@ class WorkPage(QWidget):
         self.spn_train.setValue(item["train_share"])
         self.spn_val.setValue(item["val_share"])
         self.spn_seed.setValue(item["seed"])
+        self.chk_balanced.setChecked(bool(item.get("balanced", False)))
         self.ed_model_name.setText(item.get("name", ""))
         self.close_cv_mode()
 
@@ -1749,7 +2414,10 @@ class WorkPage(QWidget):
             name = (f"{result['algo']} · {result['encoder']} · "
                     f"{result['scaler']}")
         train_share = float(self.spn_train.value())
-        val_share = float(self.spn_val.value())
+        if getattr(state, "task_type", "") == "Классификация":
+            val_share = float(self.spn_val.value())
+        else:
+            val_share = 0.0
         test_share = round(max(0.0, 1 - train_share - val_share), 4)
 
         model_id = state.db.save_model(
@@ -1758,28 +2426,80 @@ class WorkPage(QWidget):
             result["intercept"], result["n_factors"], name,
         )
         state.db.save_weights(model_id, result["coefs"])
+        if getattr(state, "task_type", "") == "Классификация":
+            # Порог фиксируется тот, что выбран в «Оценке»; метрики и матрица
+            # пересчитываются на тесте именно при этом пороге.
+            classes = result.get("classes", [])
+            binary = bool(result.get("binary", True))
+            threshold = self._eval_threshold()
+            if threshold is None:
+                threshold = float(result.get("threshold", 0.5))
+            test_rows = result.get("predictions", [])
+            test_metrics = (result.get("metrics") or {}).get("test")
+            confusion = result.get("confusion")
+            if test_rows:
+                recomp = recompute_at_threshold(test_rows, classes, binary, threshold)
+                test_metrics = recomp["metrics"]
+                confusion = recomp["confusion"]
+            result["threshold"] = threshold
+            result["predictions"] = test_rows
+            result["confusion"] = confusion
+            if test_metrics:
+                result.setdefault("metrics", {})["test"] = test_metrics
+            state.db.save_model_params(model_id, {
+                "classes": classes,
+                "class_mode": result.get("class_mode", ""),
+                "binary": binary,
+                "imbalanced": result.get("imbalanced", False),
+                "balance": result.get("balance", {}),
+                "balanced": bool(result.get("balanced", False)),
+                "threshold": threshold,
+                "thresholds": result.get("thresholds", [0.5]),
+                "threshold_source": result.get("threshold_source", "val"),
+                "predictions": test_rows,
+                "val_predictions": result.get("val_predictions", []),
+                "confusion": confusion,
+                "class_coverage": result.get("class_coverage"),
+            })
         state.db.save_metrics(model_id, result["metrics"], result["split"],
                               ci=result.get("ci"), n_boot=result.get("n_boot", 0),
                               conf=result.get("conf", 0.95))
+        state.db.save_split_classes(model_id, result.get("class_coverage"))
         self._refresh_models(select_id=model_id)
         QMessageBox.information(self, "Модель", f"Модель сохранена: {name}")
 
     def _refresh_models(self, select_id: int | None = None) -> None:
         task_id = self.state.task_id
         models = self.state.db.list_models(task_id) if task_id else []
-        for combo in (self.cmb_interp_model, self.cmb_eval_model):
+        classification = (getattr(self.state, "task_type", "Регрессия")
+                          == "Классификация")
+        eval_models = [record for record in models
+                       if self._is_classification_model(record, classification)]
+        for combo, items in ((self.cmb_interp_model, models),
+                             (self.cmb_eval_model, eval_models)):
             combo.blockSignals(True)
             combo.clear()
-            for record in models:
+            for record in items:
                 combo.addItem(record["name"] or f"Модель {record['id']}", record["id"])
+            if combo is self.cmb_eval_model and self._model_result:
+                # Свежеобученная модель по умолчанию: сохранённые — по выбору.
+                combo.insertItem(0, "Текущая модель (не сохранена)", None)
             if select_id is not None:
                 index = combo.findData(select_id)
                 if index >= 0:
                     combo.setCurrentIndex(index)
             combo.blockSignals(False)
-        self._fill_eval_compare(models)
+        # Для сохранённой модели порог и метрики тоже должны быть заполнены.
+        if getattr(self.state, "task_type", "") == "Классификация":
+            record = self._eval_source()
+            if record and self._is_classification(record):
+                self._rebuild_metric_choices(
+                    binary=bool(record.get("binary", True)))
+                self._prepare_thresholds_from(record)
+                self._eval_threshold_value = self._eval_threshold()
         self.show_eval_model()
         self.show_saved_model()
+        self._fill_eval_compare(models)
         self._build_eval_charts()
 
     def _part_metrics(self, record: dict, part: str) -> dict:
@@ -1788,49 +2508,133 @@ class WorkPage(QWidget):
             values["MSE"] = float(values["RMSE"]) ** 2
         return values
 
+    @staticmethod
+    def _is_classification(record: dict) -> bool:
+        return str(record.get("model_type", "")) in CLS_ALGOS or bool(
+            record.get("classes"))
+
+    def show_eval_model(self) -> None:
+        """Оценка: подбор порога на валидации либо итог на тесте."""
+        task = getattr(self.state, "task_type", "Регрессия")
+        if task == "Классификация":
+            model_id = self.cmb_eval_model.currentData()
+            record = self.state.db.load_model(model_id) if model_id else None
+            binary = None
+            if record and self._is_classification(record):
+                binary = bool(record.get("binary", True))
+            elif self._model_result:
+                binary = bool(self._model_result.get("binary", True))
+            self._rebuild_metric_choices(binary=binary)
+            source = self._eval_source()
+            if source and self._is_classification(
+                    {"model_type": source.get("algo", ""),
+                     "classes": source.get("classes")}):
+                self._rebuild_class_choices(source.get("classes"))
+                self._show_eval_classification(source)
+            else:
+                self._fill_metrics_table()
+            return
+
+        model_id = self.cmb_eval_model.currentData()
+        record = self.state.db.load_model(model_id) if model_id else None
+        if not record:
+            # Для только что обученной модели метрики ещё не в БД.
+            record = self._model_result or {}
+        if not record or self._is_classification(record):
+            # В регрессии классификационная модель неприменима (например,
+            # осталась в списке после переключения типа задачи).
+            self._fill_metrics_table()
+            return
+
+        self._fill_regression_metrics(record)
+
+    def _fill_regression_metrics(self, record: dict) -> None:
+        """Метрики регрессии: train/val/test и ДИ на тесте."""
+        name = record.get("name")
+        self.lbl_metrics.setText("Метрики качества" if not name
+                                 else f"Метрики качества — {name}")
+        table = self.tbl_metrics
+        names = METRICS
+        _set_headers(table, ["Метрика", "Train", "Валидация", "Test",
+                             "95 % ДИ (test)"])
+        table.setRowCount(len(names))
+        ci = record.get("ci") or {}
+        for r, metric in enumerate(names):
+            table.setItem(r, 0, QTableWidgetItem(metric))
+            for c, part in enumerate(("train", "val", "test"), start=1):
+                value = self._part_metrics(record, part).get(metric)
+                text = "—" if value is None else f"{float(value):.4f}"
+                table.setItem(r, c, QTableWidgetItem(text))
+            bounds = ci.get(metric)
+            table.setItem(r, 4, QTableWidgetItem(
+                "—" if not bounds else f"[{bounds[0]:.4f}; {bounds[1]:.4f}]"))
+        self._fit_metrics_table(table)
+        for widget in (self.tbl_confusion, self.tbl_predictions):
+            widget.setRowCount(0)
+            widget.setColumnCount(0)
+        self._set_classification_blocks_visible(False)
+
+    def _set_classification_blocks_visible(self, visible: bool) -> None:
+        """Матрица ошибок и вероятности относятся только к классификации."""
+        classification = getattr(self.state, "task_type", "") == "Классификация"
+        # На стадии «тест» матрица/вероятности не нужны — они были в подборе.
+        if visible and classification and self._eval_locked:
+            visible = False
+        for widget in (self.lbl_confusion, self.tbl_confusion,
+                       self.lbl_predictions, self.tbl_predictions):
+            widget.setVisible(visible)
+        if not visible:
+            self.lbl_confusion_class.setVisible(False)
+            self.cmb_confusion_class.setVisible(False)
+
     def _fill_eval_compare(self, models: list[dict]) -> None:
+        """Таблица «Сравнение моделей» на тесте для текущего типа задачи."""
         table = self.tbl_compare
-        table.setRowCount(len(models))
-        for r, record in enumerate(models):
-            table.setItem(r, 0, QTableWidgetItem(record["name"] or ""))
+        task = getattr(self.state, "task_type", "Регрессия")
+        metrics = (CLASS_SUMMARY_METRICS if task == "Классификация"
+                   else METRICS)
+        records = [record for record in models
+                   if self._is_classification_model(
+                       record, task == "Классификация")]
+        if not records:
+            _set_headers(table, ["Модель"])
+            table.setRowCount(1)
+            item = QTableWidgetItem("Сохранённых моделей пока нет")
+            item.setToolTip("Обучите и сохраните модель, чтобы сравнить её с другими")
+            table.setItem(0, 0, item)
+            self._fit_table_height(table)
+            return
+        _set_headers(table, ["Модель", *metrics])
+        table.setRowCount(len(records))
+        for r, record in enumerate(records):
+            table.setItem(r, 0, QTableWidgetItem(record.get("name") or ""))
             loaded = self.state.db.load_model(record["id"])
             test = self._part_metrics(loaded, "test")
-            for c, metric in enumerate(METRICS, start=1):
+            for c, metric in enumerate(metrics, start=1):
                 value = test.get(metric)
                 text = "—" if value is None else f"{float(value):.4f}"
                 table.setItem(r, c, QTableWidgetItem(text))
+        self._fit_table_height(table)
 
-    def show_eval_model(self) -> None:
-        model_id = self.cmb_eval_model.currentData()
-        if model_id is None:
-            self._fill_metrics_table()
-            return
-        record = self.state.db.load_model(model_id)
-        if not record:
-            self._fill_metrics_table()
-            return
-
-        self.lbl_metrics.setText(f"Метрики качества — {record.get('name') or 'модель'}")
-        metrics = self.tbl_metrics
-        metrics.setRowCount(len(METRICS))
-        ci = record.get("ci") or {}
-        for r, name in enumerate(METRICS):
-            metrics.setItem(r, 0, QTableWidgetItem(name))
-            for c, part in enumerate(("train", "val", "test"), start=1):
-                values = self._part_metrics(record, part)
-                value = values.get(name)
-                text = "—" if value is None else f"{float(value):.4f}"
-                metrics.setItem(r, c, QTableWidgetItem(text))
-            bounds = ci.get(name)
-            metrics.setItem(r, 4, QTableWidgetItem(
-                "—" if not bounds else f"[{bounds[0]:.4f}; {bounds[1]:.4f}]"))
+    def _is_classification_model(self, record: dict, want: bool) -> bool:
+        """Совпадает ли модель с текущим типом задачи."""
+        row = self.state.db.load_model(record["id"])
+        return self._is_classification(row) == want
 
     def _build_eval_charts(self) -> None:
-        models = self.state.db.list_models(self.state.task_id) if self.state.task_id else []
+        """График метрик сохранённых моделей на тесте."""
+        task = getattr(self.state, "task_type", "Регрессия")
+        metrics = (CLASS_SUMMARY_METRICS if task == "Классификация"
+                   else METRICS)
+        models = self.state.db.list_models(self.state.task_id) \
+            if self.state.task_id else []
+        models = [record for record in models
+                  if self._is_classification_model(
+                      record, task == "Классификация")]
         names: list[str] = []
-        values: dict[str, list[float]] = {metric: [] for metric in METRICS}
+        values: dict[str, list[float]] = {metric: [] for metric in metrics}
         intervals: dict[str, list[tuple[float, float] | None]] = {
-            metric: [] for metric in METRICS}
+            metric: [] for metric in metrics}
         for record in models:
             loaded = self.state.db.load_model(record["id"])
             test = self._part_metrics(loaded, "test")
@@ -1838,17 +2642,312 @@ class WorkPage(QWidget):
                 continue
             names.append(record["name"] or f"Модель {record['id']}")
             ci = loaded.get("ci") or {}
-            for metric in METRICS:
+            for metric in metrics:
                 values[metric].append(float(test.get(metric, 0.0)))
                 bounds = ci.get(metric)
                 intervals[metric].append(None if not bounds
                                          else (float(bounds[0]), float(bounds[1])))
+        # Только что обученная модель ещё не в БД — тоже показываем её.
+        current = self._model_result or {}
+        if task == "Классификация" and self._is_classification(current):
+            test = self._part_metrics(current, "test")
+            if test:
+                names.append("Текущая модель")
+                for metric in metrics:
+                    values[metric].append(float(test.get(metric, 0.0)))
+                    intervals[metric].append(None)
         if not names:
-            self.eval_gallery.clear()
+            self.eval_gallery.show_message(
+                "График появится после сохранения модели на тесте")
             return
         self.eval_gallery.show_single(
-            plots.metrics_bar(names, values, intervals),
+            plots.metrics_bar(names, values, intervals,
+                              metrics=tuple(metrics)),
             "Метрики сохранённых моделей на тесте")
+
+    def _show_eval_classification(self, source: dict) -> None:
+        """Оценка классификации: подбор порога (валидация) или итог (тест).
+
+        source — результат обучения (dict из train_model) либо запись из БД.
+        Подбор работает только по валидации, итог — только по тесту; шаги не
+        подменяют друг друга.
+        """
+        metric = self.cmb_eval_metric.currentText()
+        classes = [str(c) for c in (source.get("classes") or [])]
+        binary = bool(source.get("binary", True))
+        imbalanced = bool(source.get("imbalanced"))
+
+        threshold = float(source.get("threshold", 0.5))
+        if self._eval_threshold_value is not None:
+            chosen = float(self._eval_threshold_value)
+        else:
+            chosen = self._eval_threshold()
+        if chosen is None:
+            chosen = threshold
+
+        self._sync_confusion_class_visibility()
+        rows, part = self._eval_rows(source)
+        if not rows:
+            self._show_eval_empty(part, source)
+            return
+
+        recomputed = recompute_at_threshold(rows, classes, binary, chosen)
+        metrics = recomputed["metrics"]
+        predictions = recomputed["predictions"]
+        self._set_classification_blocks_visible(True)
+
+        # Многокласс: метрики выбранного класса (2×2 «класс/прочее») вместо
+        # глобальной micro-суммы, иначе TP/FP/TN/FN не сходятся с матрицей.
+        # Macro/weighted — глобальные агрегаты, их не подменяем.
+        class_label = None
+        if not binary and classes:
+            class_label = self.cmb_confusion_class.currentText()
+            if class_label not in classes:
+                class_label = classes[0]
+            own = class_ovr_metrics(predictions, classes,
+                                    classes.index(class_label))
+            if own:
+                # Все показываемые метрики — по выбранному классу, иначе при
+                # выбранном классе macro/weighted остаются глобальными и
+                # расходятся с матрицей.
+                metrics = {
+                    **metrics,
+                    "Accuracy": own["Accuracy"],
+                    "Precision": own["Precision"],
+                    "Recall": own["Recall"],
+                    "F1": own["F1"],
+                    "Precision (macro)": own["Precision"],
+                    "Precision (weighted)": own["Precision"],
+                    "Recall (macro)": own["Recall"],
+                    "Recall (weighted)": own["Recall"],
+                    "TP": own["TP"],
+                    "FP": own["FP"],
+                    "TN": own["TN"],
+                    "FN": own["FN"],
+                    "Coverage": own["Coverage"],
+                }
+
+        name = source.get("name") or "модель (до сохранения)"
+        stage = "Итог на тесте" if part == "test" else "Подбор порога · валидация"
+        details = [stage, f"{len(rows)} объектов"]
+        if binary:
+            details.append(f"порог {chosen:.4f}")
+        else:
+            details.append(f"порог уверенности {chosen:.4f}")
+        coverage = metrics.get("Coverage")
+        if coverage is not None and not binary:
+            details.append(f"покрытие {float(coverage) * 100:.1f}%")
+        if imbalanced:
+            balance = source.get("balance") or {}
+            ratio = balance.get("ratio")
+            if ratio is not None:
+                details.append(f"дисбаланс {float(ratio):.2f}")
+        if bool(source.get("balanced")):
+            details.append("взвешивание классов")
+        self.lbl_metrics.setText(" · ".join(details))
+        mode = source.get("class_mode")
+        tip = [f"модель: {name}"]
+        if mode:
+            tip.append(mode.lower())
+        if imbalanced:
+            tip.append("accuracy при дисбалансе не применяется")
+        self.lbl_metrics.setToolTip(" · ".join(tip))
+
+        table = self.tbl_metrics
+        part_title = "Test" if part == "test" else "Валидация"
+        if class_label:
+            part_title = f"{part_title} ({class_label})"
+        show_ci = part == "test"
+        # ДИ считается только для порога модели; на других порогах он неверен.
+        # Для метрик по классу глобальный ДИ неприменим.
+        same_threshold = abs(chosen - threshold) < 1e-9
+        ci = dict(source.get("ci") or {}) \
+            if show_ci and same_threshold and class_label is None else {}
+        # На подборе ДИ не показываем: он считается только для теста.
+        headers = ["Метрика", part_title, "95 % ДИ"] if show_ci \
+            else ["Метрика", part_title]
+        _set_headers(table, headers)
+        table.setRowCount(1)
+        table.setItem(0, 0, QTableWidgetItem(metric))
+        value = metrics.get(metric)
+        self._format_metric(table, 0, 1, value, metric)
+        if show_ci:
+            bounds = None if metric in CLASS_COUNT_METRICS else ci.get(metric)
+            table.setItem(0, 2, QTableWidgetItem(
+                "—" if not bounds else f"[{bounds[0]:.4f}; {bounds[1]:.4f}]"))
+        if imbalanced and metric == "Accuracy":
+            cell = table.item(0, 0)
+            if cell is not None:
+                cell.setToolTip("При дисбалансе классов accuracy вводит "
+                                "в заблуждение — используйте F1/Recall.")
+        self._fit_metrics_table(table)
+
+        self._fill_confusion(predictions, classes, binary)
+        self._fill_predictions({"predictions": predictions}, classes, binary)
+
+    def _show_eval_empty(self, part: str, source: dict) -> None:
+        """Нет валидационной выборки: показываем явное состояние, а не тест."""
+        name = source.get("name") or "модель (до сохранения)"
+        if part == "test":
+            self.lbl_metrics.setText(
+                f"Итог на тесте · модель: {name} · тестовая выборка не задана")
+        else:
+            self.lbl_metrics.setText(
+                f"Подбор порога · модель: {name} · валидационная выборка "
+                "не задана — подбор порога недоступен")
+        table = self.tbl_metrics
+        _set_headers(table, ["Метрика", "Валидация"])
+        table.setRowCount(0)
+        self._fit_metrics_table(table)
+        for widget, label in ((self.tbl_confusion, self.lbl_confusion),
+                              (self.tbl_predictions, self.lbl_predictions)):
+            self._reset_table(widget)
+            label.setVisible(False)
+        self._set_classification_blocks_visible(False)
+
+    def _fit_metrics_table(self, table: QTableWidget) -> None:
+        """Компактная таблица метрик: высота по содержимому, ширина по карточке."""
+        header = table.horizontalHeader()
+        for column in range(table.columnCount()):
+            header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
+        row_h = table.verticalHeader().defaultSectionSize() or 28
+        header_h = header.height() or 26
+        rows = max(1, table.rowCount())
+        table.setFixedHeight(header_h + row_h * rows + 6)
+        table.setMinimumWidth(0)
+        table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def _fill_confusion(self, predictions: list[dict], classes: list[str],
+                        binary: bool) -> None:
+        """Матрица ошибок: полная для бинаря, OvR по классу для многокласса."""
+        table = self.tbl_confusion
+        labels = [str(c) for c in (classes or [])]
+        if not labels:
+            self._reset_table(table)
+            self.lbl_confusion.setVisible(False)
+            return
+        if binary:
+            labels2 = labels if len(labels) == 2 else ["0", "1"]
+            matrix = [[0, 0], [0, 0]]
+            for row in predictions:
+                fact = str(row.get("y_true", ""))
+                pred = str(row.get("predicted", ""))
+                if pred not in labels2 or fact not in labels2:
+                    continue
+                matrix[labels2.index(fact)][labels2.index(pred)] += 1
+            self.lbl_confusion.setText("Матрица ошибок")
+            self.lbl_confusion.setToolTip("")
+            headers = ["Факт \\\nПрогноз", *[f"→ {c}" for c in labels2]]
+            rows_labels = labels2
+            body = matrix
+        else:
+            selected = self.cmb_confusion_class.currentText()
+            index = labels.index(selected) if selected in labels else 0
+            matrix = ovr_confusion(predictions, labels, index)
+            if not matrix:
+                self._reset_table(table)
+                self.lbl_confusion.setVisible(False)
+                return
+            target = labels[index]
+            self.lbl_confusion.setText("Матрица ошибок")
+            self.lbl_confusion.setToolTip(f"Класс «{target}», остальные — «прочее»")
+            headers = ["Факт \\\nПрогноз", f"→ {target}", "→ прочее"]
+            rows_labels = [target, "прочее"]
+            body = matrix
+        self.lbl_confusion.setVisible(True)
+        _set_headers(table, headers)
+        table.setRowCount(len(body))
+        for r, row in enumerate(body):
+            table.setItem(r, 0, QTableWidgetItem(rows_labels[r]))
+            for c, value in enumerate(row, start=1):
+                table.setItem(r, c, QTableWidgetItem(str(int(value))))
+        table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._size_confusion(table)
+
+    @staticmethod
+    def _reset_table(table: QTableWidget) -> None:
+        """Сбрасывает таблицу в пустое состояние и возвращает свободный размер."""
+        table.setRowCount(0)
+        table.setColumnCount(0)
+        table.setMinimumWidth(0)
+        table.setMaximumWidth(16777215)
+        table.setMinimumHeight(0)
+        table.setMaximumHeight(16777215)
+        table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    @staticmethod
+    def _size_confusion(table: QTableWidget) -> None:
+        """Размер матрицы по содержимому — без накопления ширины.
+
+        Ширины колонок считаются по тексту ячеек и заголовков через метрики
+        шрифта, а не по текущим columnWidth: иначе колонка-«растяжка»
+        добавляла бы пиксели при каждом пересчёте.
+        """
+        header = table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.Fixed)
+        metrics = table.fontMetrics()
+        pad = 28
+        widths = []
+        for c in range(table.columnCount()):
+            texts = []
+            item = table.horizontalHeaderItem(c)
+            if item is not None:
+                texts.append(item.text())
+            for r in range(table.rowCount()):
+                cell = table.item(r, c)
+                if cell is not None:
+                    texts.append(cell.text())
+            text_w = max((max((metrics.horizontalAdvance(line)
+                               for line in str(t).split("\n")), default=0)
+                          for t in texts), default=0)
+            widths.append(max(text_w + pad, 96))
+            table.setColumnWidth(c, widths[-1])
+        frame = 2 * table.frameWidth() + 2
+        table.setFixedWidth(sum(widths) + frame)
+        row_h = table.verticalHeader().defaultSectionSize() or 30
+        height = (header.height() or 26) + row_h * max(1, table.rowCount()) + 8
+        table.setFixedHeight(height)
+        table.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+
+    def _fill_predictions(self, record: dict, classes: list[str],
+                          binary: bool) -> None:
+        """Вероятности по объектам: одна колонка для бинаря, все классы для мульти."""
+        table = self.tbl_predictions
+        rows = record.get("predictions") or []
+        if not rows:
+            self._reset_table(table)
+            self.lbl_predictions.setVisible(False)
+            return
+        self.lbl_predictions.setVisible(True)
+        labels = [str(c) for c in (classes or [])]
+        if binary or not labels:
+            _set_headers(table, ["Факт", "Прогноз", "Вероятность"])
+            table.setRowCount(len(rows))
+            for r, row in enumerate(rows):
+                table.setItem(r, 0, QTableWidgetItem(str(row.get("y_true", ""))))
+                table.setItem(r, 1, QTableWidgetItem(str(row.get("predicted", ""))))
+                prob = row.get("probability")
+                text = "—" if prob is None else f"{float(prob):.4f}"
+                table.setItem(r, 2, QTableWidgetItem(text))
+        else:
+            _set_headers(table, ["Факт", "Прогноз",
+                                 *[f"P({label})" for label in labels]])
+            table.setRowCount(len(rows))
+            for r, row in enumerate(rows):
+                table.setItem(r, 0, QTableWidgetItem(str(row.get("y_true", ""))))
+                table.setItem(r, 1, QTableWidgetItem(str(row.get("predicted", ""))))
+                proba = row.get("proba") or []
+                for c, label in enumerate(labels, start=2):
+                    value = (float(proba[c - 2])
+                             if c - 2 < len(proba) else None)
+                    table.setItem(r, c, QTableWidgetItem(
+                        "—" if value is None else f"{value:.4f}"))
+        table.resizeColumnsToContents()
+        header = table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(table.columnCount() - 1, QHeaderView.Stretch)
 
     def show_saved_model(self) -> None:
         model_id = self.cmb_interp_model.currentData()
@@ -1864,7 +2963,7 @@ class WorkPage(QWidget):
 
         coefs = record["coefs"]
         importance = self._importance_for(record)
-        is_tree = record.get("model_type") == "Дерево решений"
+        is_tree = self._is_tree_type(record.get("model_type"))
 
         table = self.tbl_interp_weights
         table.setHorizontalHeaderItem(
@@ -1943,11 +3042,15 @@ class WorkPage(QWidget):
         labels[text] = series[text].astype(str)
         return labels
 
+    @staticmethod
+    def _is_tree_type(model_type: str) -> bool:
+        return "Дерево" in str(model_type)
+
     def _importance_for(self, record: dict) -> pd.DataFrame:
         """Сводит веса модели к исходным факторам (для таблицы и вывода)."""
         columns = ([str(c) for c in self.state.df.columns]
                    if self.state.df is not None else [])
-        signed = record.get("model_type") != "Дерево решений"
+        signed = not self._is_tree_type(record.get("model_type"))
         return factor_importance(pd.DataFrame(record.get("coefs") or []),
                                  columns, signed=signed)
 
@@ -1962,7 +3065,16 @@ class WorkPage(QWidget):
         if details:
             lines.append("Подготовка: " + "; ".join(details))
 
-        if test:
+        classification = self._is_classification(record)
+        if test and classification:
+            block = (f"Тест: Accuracy {float(test.get('Accuracy', 0)):.4f} · "
+                     f"Precision {float(test.get('Precision', 0)):.4f} · "
+                     f"Recall {float(test.get('Recall', 0)):.4f} · "
+                     f"F1 {float(test.get('F1', 0)):.4f}")
+            if record.get("imbalanced"):
+                block += " · дисбаланс классов: accuracy не применять"
+            lines.append(block)
+        elif test:
             explained = ""
             if test.get("R²") is not None:
                 explained = f" ({float(test['R²']) * 100:.0f} % разброса)"
@@ -2014,18 +3126,15 @@ class WorkPage(QWidget):
             lines.append("  Категориальные факторы влияют по-разному: одни "
                          "категории повышают прогноз, другие снижают.")
         lines.append("  Это связь внутри модели, а не доказанная причина.")
-        if (record.get("model_type") != "Дерево решений"
+        if (not self._is_tree_type(record.get("model_type"))
                 and record.get("scaler") == "Без масштабирования"):
             lines.append("  Без масштабирования коэффициенты признаков разного "
                          "масштаба несопоставимы.")
         return "\n".join(lines)
 
     def _show_model(self, result: dict) -> None:
-        """Результат обучения на вкладке «Модель»: уравнение/важность и график."""
-        self.txt_equation.setPlainText(self._equation(result))
+        """Результат обучения на вкладке «Модель»: важность и график."""
         is_tree = bool(result.get("is_tree"))
-        self.lbl_equation.setText("Описание модели" if is_tree
-                                  else "Уравнение регрессии")
         self.lbl_weights.setText("Важность признаков" if is_tree
                                  else "Веса модели")
 
@@ -2045,57 +3154,6 @@ class WorkPage(QWidget):
                            "Важность признаков" if is_tree
                            else "Коэффициенты модели"),
             "Важность признаков" if is_tree else "Коэффициенты модели")
-
-    @staticmethod
-    def _equation(result: dict) -> str:
-        lines = []
-        test = result["metrics"].get("test") or {}
-        if test:
-            lines.append(f"Итог (тест): MAE {test['MAE']:.4f} · "
-                         f"MSE {test['MSE']:.4f} · R² {test['R²']:.4f}")
-            lines.append("")
-        if result.get("is_tree"):
-            lines.append("Дерево решений")
-            lines.append("Уравнение не строится — важность признаков показана ниже.")
-        else:
-            coefs = result["coefs"]
-            shown = min(8, len(coefs))
-            lines.append(f"Уравнение (топ-{shown} из {len(coefs)}):")
-            lines.append(f"  y = {result['intercept']:.4f}")
-            for _, row in coefs.head(shown).iterrows():
-                value = float(row["Коэффициент"])
-                sign = "+" if value >= 0 else "−"
-                lines.append(f"      {sign} {abs(value):.4f} · {row['Фактор']}")
-            if len(coefs) > shown:
-                lines.append(f"      … ещё {len(coefs) - shown}")
-
-        lines.extend([
-            "",
-            f"Модель: {result['algo']}",
-            f"Подготовка: {result['scaler']} · {result['encoder']}",
-            f"Данные: train {result['split'][0]} · val {result['split'][1]} · "
-            f"test {result['split'][2]}",
-            f"Признаки: {result['n_source']} факторов -> "
-            f"{result['n_factors']} после кодирования",
-            "",
-            "Метрики:",
-        ])
-        parts = (("train", "обучение"), ("val", "валидация"), ("test", "тест"))
-        for key, label in parts:
-            metric = result["metrics"].get(key)
-            if metric:
-                lines.append(
-                    f"  {label:<10} MAE {metric['MAE']:.4f}   "
-                    f"MSE {metric['MSE']:.4f}   R² {metric['R²']:.4f}")
-
-        ci = result.get("ci") or {}
-        if ci:
-            lines.extend(["", "95 % ДИ (тест):"])
-            for metric in ("MAE", "MSE", "R²"):
-                if metric in ci:
-                    low, high = ci[metric]
-                    lines.append(f"  {metric}: {low:.4f} … {high:.4f}")
-        return "\n".join(lines)
 
     def _render(self, key: str, col: str, target: str) -> tuple[bytes, str]:
         df = self.state.df

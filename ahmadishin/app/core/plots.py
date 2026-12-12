@@ -130,6 +130,43 @@ def count(df: pd.DataFrame, col: str) -> bytes:
     return _png(fig)
 
 
+def class_balance(df: pd.DataFrame, target: str) -> bytes:
+    """Дисбаланс классов цели: все классы, число объектов и доля.
+
+    В отличие от count() не обрезает до топ-20, иначе редкие классы
+    (например, 4 объекта из 8493) просто не видны на графике.
+    """
+    if not target or target not in df.columns:
+        raise ValueError("Целевая переменная не выбрана.")
+    s = df[target].dropna().astype(str)
+    counts = s.value_counts()  # сортировка по убыванию
+    if counts.empty:
+        raise ValueError("В целевой переменной нет значений.")
+    total = int(counts.sum())
+    shares = counts.to_numpy() / max(1, total) * 100.0
+
+    height = max(3.6, 0.34 * len(counts) + 1.6)
+    fig, ax = plt.subplots(figsize=(8.2, height))
+    positions = np.arange(len(counts))
+    majority = int(counts.max())
+    minority = int(counts.min())
+    colors = ["#c0392b" if v == minority and minority != majority else "#7c3aed"
+              for v in counts.to_numpy()]
+    ax.barh(positions[::-1], counts.to_numpy()[::-1], color=colors[::-1])
+    ax.set_yticks(positions[::-1])
+    ax.set_yticklabels([str(c)[:28] for c in counts.index[::-1]], fontsize=8)
+    ax.set_xlabel("Количество строк")
+    for pos, value, share in zip(positions[::-1], counts.to_numpy()[::-1],
+                                 shares[::-1]):
+        ax.text(value + majority * 0.01, pos, f"{value} ({share:.2f} %)",
+                va="center", fontsize=7.5, color="#12263f")
+    ax.set_xlim(0, majority * 1.22)
+    ratio = majority / minority if minority else float("inf")
+    ax.set_title(f"Классы цели «{target}»: {len(counts)} классов, "
+                 f"дисбаланс {ratio:.1f}:1")
+    return _png(fig)
+
+
 def group_means(df: pd.DataFrame, feature: str, target: str,
                 max_groups: int = 20) -> bytes:
     """Среднее цели по категориям признака.
@@ -186,17 +223,22 @@ def coef_bar(coefs: pd.DataFrame,
 def metrics_bar(names: list[str], values: dict[str, list[float]],
                 intervals: dict[str, list[tuple[float, float] | None]] | None = None,
                 title: str = "Метрики сохранённых моделей (test)",
-                figsize: tuple[float, float] | None = None) -> bytes:
+                figsize: tuple[float, float] | None = None,
+                metrics: tuple[str, ...] | None = None) -> bytes:
     """Столбики метрик по моделям, по отдельной панели на метрику.
 
+    metrics — список метрик (по умолчанию MAE/MSE/R²);
     intervals — доверительные интервалы (низ, верх) для каждого столбика;
     если заданы, на столбиках рисуются усы.
     """
     if not names:
         return b""
-    size = figsize or (11, max(3.0, 0.42 * len(names) + 1.6))
-    fig, axes = plt.subplots(1, 3, figsize=size)
-    for ax, metric in zip(axes, ("MAE", "MSE", "R²")):
+    metrics = metrics or ("MAE", "MSE", "R²")
+    size = figsize or (max(3.2, 3.4 * len(metrics)),
+                       max(3.0, 0.42 * len(names) + 1.6))
+    fig, axes = plt.subplots(1, len(metrics), figsize=size, squeeze=False)
+    axes = axes.ravel()
+    for ax, metric in zip(axes, metrics):
         data = values.get(metric, [0.0] * len(names))
         errs = (intervals or {}).get(metric)
         xerr = None

@@ -6,9 +6,11 @@ import pandas as pd
 from PyQt5.QtWidgets import QFileDialog, QMessageBox, QWidget
 
 from .ui_loader import load_ui
+from .core.ml import split_columns, target_columns
 
 ENCODINGS = ("auto", "utf-8", "utf-8-sig", "cp1251")
 SEPARATORS = ("авто", ";", ",", "\t", "|")
+TASK_TYPES = ("Регрессия", "Классификация")
 
 LEAK_KEYWORDS = ("value_price_usd", "sale_price_usd", "child_min_price",
                  "child_max_price", "child_count")
@@ -57,16 +59,19 @@ def guess_target(columns: list[str], df: pd.DataFrame) -> str:
 
 
 def guess_second_target(columns: list[str], df: pd.DataFrame, first: str) -> str:
-    """Вторая цель: числовая колонка без суффикса _id и без утечек."""
+    """Вторая цель: колонка без суффикса _id и без утечек."""
+    if not columns:
+        return first
+
     def is_id(name: str) -> bool:
         low = name.lower()
         return low == "id" or low.endswith("_id") or low.startswith("id_")
 
-    numeric = [c for c in columns if pd.api.types.is_numeric_dtype(df[c])]
-    pool = [c for c in numeric
-            if c != first and not is_id(c) and not any(k in c.lower() for k in LEAK_KEYWORDS)]
+    pool = [c for c in columns
+            if c != first and not is_id(c)
+            and not any(k in c.lower() for k in LEAK_KEYWORDS)]
     if not pool:
-        pool = [c for c in numeric if c != first] or [first]
+        pool = [c for c in columns if c != first] or [first]
     pool.sort(key=lambda c: df[c].nunique(), reverse=True)
     return pool[0] if pool else first
 
@@ -100,6 +105,10 @@ class HomePage(QWidget):
         self.btn_work.clicked.connect(self.window.go_work)
         self.btn_partner.clicked.connect(self.window.go_partner)
         self.cmb_target1.currentTextChanged.connect(self._on_target_changed)
+        self.cmb_type1.currentTextChanged.connect(
+            lambda _t: self._on_task_type_changed(self.cmb_type1, self.cmb_target1))
+        self.cmb_type2.currentTextChanged.connect(
+            lambda _t: self._on_task_type_changed(self.cmb_type2, self.cmb_target2))
 
     @staticmethod
     def _make_heading(label, size: int) -> None:
@@ -131,19 +140,25 @@ class HomePage(QWidget):
         self.window._saved = None
 
         columns = [str(c) for c in df.columns]
-        for combo in (self.cmb_target1, self.cmb_target2):
+        self.numeric_columns, self.categorical_columns = split_columns(df)
+        for combo, primary in ((self.cmb_type1, True), (self.cmb_type2, False)):
             combo.blockSignals(True)
             combo.clear()
-            combo.addItems(columns)
+            combo.addItems(TASK_TYPES)
+            numeric, categorical = self.numeric_columns, self.categorical_columns
+            idx = combo.findText("Регрессия") if len(numeric) >= len(categorical) \
+                else combo.findText("Классификация")
+            if idx < 0:
+                idx = 0
+            combo.setCurrentIndex(idx)
             combo.blockSignals(False)
 
-        target = guess_target(columns, df)
-        self.cmb_target1.blockSignals(True)
-        self.cmb_target1.setCurrentText(target)
-        self.cmb_target1.blockSignals(False)
-        self.state.target = target
+        self._refill_targets(self.cmb_target1, self.cmb_type1, df, primary=True)
+        self._refill_targets(self.cmb_target2, self.cmb_type2, df, primary=False)
 
-        self.cmb_target2.setCurrentText(guess_second_target(columns, df, target))
+        target = self.cmb_target1.currentText()
+        self.state.target = target
+        self.state.task_type = self.cmb_type1.currentText()
 
         t2 = self.cmb_target2.currentText()
         self.ed_task1.setText("Прогнозирование цены товара (price_usd)" if target == "price_usd" else (
@@ -154,12 +169,45 @@ class HomePage(QWidget):
         if not self.txt_description.toPlainText().strip():
             self.txt_description.setPlainText(
                 f"Датасет {Path(path).name} ({len(df)} строк, {df.shape[1]} признаков). "
-                f"Тема работы: исследование зависимостей и регрессионное моделирование."
+                f"Числовых факторов: {len(self.numeric_columns)}, "
+                f"категориальных: {len(self.categorical_columns)}."
             )
 
         self.lbl_status.setText(
-            f"Загружено {len(df)} строк · {df.shape[1]} колонок · {Path(path).name}")
+            f"Загружено {len(df)} строк · {df.shape[1]} колонок · "
+            f"числовых: {len(self.numeric_columns)} · "
+            f"категориальных: {len(self.categorical_columns)}")
         self.lbl_status.setStyleSheet("color: #4a7c59; font-weight: 600;")
+
+    def _refill_targets(self, target_combo, type_combo, df: pd.DataFrame,
+                        primary: bool) -> None:
+        """Заполняет цели по типу задачи.
+
+        Классификация — категориальные столбцы и числовые с малым числом
+        уникальных значений (бинарные 0/1 в том числе).
+        """
+        task = type_combo.currentText() or "Регрессия"
+        candidates = target_columns(df, task)
+        current = target_combo.currentText()
+        target_combo.blockSignals(True)
+        target_combo.clear()
+        target_combo.addItems(candidates)
+        target_combo.blockSignals(False)
+        if current in candidates:
+            target_combo.setCurrentText(current)
+        elif candidates:
+            guessed = (guess_target(candidates, df) if primary
+                       else candidates[0])
+            target_combo.setCurrentText(guessed)
+
+    def _on_task_type_changed(self, combo_type, combo_target) -> None:
+        df = self.state.df
+        if df is not None:
+            self._refill_targets(combo_target, combo_type, df,
+                                 primary=combo_target is self.cmb_target1)
+        if combo_target is self.cmb_target1:
+            self.state.task_type = combo_type.currentText()
+            self.state.target = combo_target.currentText()
 
     def _on_target_changed(self, text: str) -> None:
         self.state.target = text
@@ -173,6 +221,7 @@ class HomePage(QWidget):
         description = self.txt_description.toPlainText().strip()
         name = self.ed_task1.text().strip() or "Задача 1"
         target = self.cmb_target1.currentText() or state.target
+        state.task_type = self.cmb_type1.currentText() or state.task_type
 
         signature = (state.source_path, description, name, target,
                      self.ed_task2.text().strip(), self.cmb_target2.currentText())

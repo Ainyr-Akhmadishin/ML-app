@@ -101,144 +101,190 @@
        <property name="rightMargin"><number>14</number></property>
        <property name="bottomMargin"><number>10</number></property>
        <item>
-        <layout class="QHBoxLayout" name="edaControls">
-         <property name="spacing"><number>8</number></property>
-         <item><widget class="QLabel" name="lbl_feature"><property name="text"><string>Признак:</string></property></widget></item>
-         <item>
-          <widget class="QComboBox" name="cmb_feature">
-           <property name="minimumSize"><size><width>200</width><height>0</height></size></property>
-          </widget>
-         </item>
-         <item><spacer name="edaSp1"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeType"><enum>QSizePolicy::Fixed</enum></property><property name="sizeHint" stdset="0"><size><width>10</width><height>20</height></size></property></spacer></item>
-         <item><widget class="QLabel" name="lbl_chart"><property name="text"><string>Тип графика:</string></property></widget></item>
-         <item>
-          <widget class="QComboBox" name="cmb_chart">
-           <property name="minimumSize"><size><width>250</width><height>0</height></size></property>
-          </widget>
-         </item>
-         <item><spacer name="edaSp2"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeType"><enum>QSizePolicy::Fixed</enum></property><property name="sizeHint" stdset="0"><size><width>10</width><height>20</height></size></property></spacer></item>
-         <item>
-          <widget class="QPushButton" name="btn_build">
-           <property name="minimumSize"><size><width>130</width><height>34</height></size></property>
-           <property name="text"><string>Построить</string></property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QPushButton" name="btn_build_all">
-           <property name="minimumSize"><size><width>150</width><height>34</height></size></property>
-           <property name="text"><string>Все графики</string></property>
-          </widget>
-         </item>
-         <item>
-          <spacer name="edaSpacer">
-           <property name="orientation"><enum>Qt::Horizontal</enum></property>
-           <property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property>
-          </spacer>
-         </item>
-        </layout>
-       </item>
-       <item>
-        <layout class="QHBoxLayout" name="prepControls">
-         <property name="spacing"><number>8</number></property>
-         <item><widget class="QLabel" name="lbl_fill"><property name="text"><string>Пропуски:</string></property></widget></item>
-         <item>
-          <widget class="QComboBox" name="cmb_fill">
-           <property name="minimumSize"><size><width>230</width><height>0</height></size></property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QPushButton" name="btn_fill">
-           <property name="minimumSize"><size><width>110</width><height>34</height></size></property>
-           <property name="text"><string>Применить</string></property>
-          </widget>
-         </item>
-         <item><spacer name="prepSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item>
-         <item>
-          <widget class="QPushButton" name="btn_prep_undo">
-           <property name="minimumSize"><size><width>110</width><height>34</height></size></property>
-           <property name="text"><string>Отменить</string></property>
-          </widget>
-         </item>
-        </layout>
-       </item>
-       <item>
-        <layout class="QHBoxLayout" name="edaCleanControls">
-         <property name="spacing"><number>8</number></property>
-         <item><widget class="QLabel" name="lbl_prep_threshold"><property name="text"><string>Порог |r|:</string></property></widget></item>
-         <item>
-          <widget class="QComboBox" name="cmb_prep_threshold">
-           <property name="minimumSize"><size><width>76</width><height>0</height></size></property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QPushButton" name="btn_drop_corr">
-           <property name="minimumSize"><size><width>140</width><height>34</height></size></property>
-           <property name="text"><string>Убрать дубли</string></property>
-          </widget>
-         </item>
-         <item><widget class="QLabel" name="lbl_var_threshold"><property name="text"><string>Порог изм.:</string></property></widget></item>
-         <item>
-          <widget class="QComboBox" name="cmb_var_threshold">
-           <property name="minimumSize"><size><width>76</width><height>0</height></size></property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QPushButton" name="btn_drop_var">
-           <property name="minimumSize"><size><width>190</width><height>34</height></size></property>
-           <property name="text"><string>Убрать мало меняющиеся</string></property>
-           <property name="toolTip"><string>Удалить признаки, у которых изменчивость ниже выбранного порога</string></property>
-          </widget>
-         </item>
-         <item><widget class="QLabel" name="lbl_empty_threshold"><property name="text"><string>Пропусков ≥ %:</string></property></widget></item>
-         <item>
-          <widget class="QComboBox" name="cmb_empty_threshold">
-           <property name="minimumSize"><size><width>70</width><height>0</height></size></property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QPushButton" name="btn_drop_empty">
-           <property name="minimumSize"><size><width>170</width><height>34</height></size></property>
-           <property name="text"><string>Убрать пустые признаки</string></property>
-           <property name="toolTip"><string>Удалить столбцы, где доля пропусков не ниже порога. Галочки в таблице качества ограничивают набор признаков</string></property>
-          </widget>
-         </item>
-         <item><spacer name="edaCleanSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item>
-        </layout>
-       </item>
-       <item>
-        <widget class="QSplitter" name="edaSplitter">
-         <property name="orientation"><enum>Qt::Horizontal</enum></property>
-         <property name="childrenCollapsible"><bool>false</bool></property>
-         <widget class="QWidget" name="edaLeft">
-          <layout class="QVBoxLayout" name="edaLeftLayout">
+        <widget class="QStackedWidget" name="edaStack">
+         <widget class="QWidget" name="page_eda_main">
+          <layout class="QVBoxLayout" name="edaMainLayout">
            <property name="spacing"><number>6</number></property>
-           <property name="leftMargin"><number>0</number></property>
-           <property name="topMargin"><number>0</number></property>
-           <property name="rightMargin"><number>8</number></property>
-           <property name="bottomMargin"><number>0</number></property>
-           <item><widget class="QLabel" name="lbl_quality"><property name="text"><string>Качество данных — галочки выбирают факторы для пропусков</string></property><property name="toolTip"><string>Клик по строке строит график справа</string></property></widget></item>
-           <item>
-            <widget class="QTableWidget" name="tbl_quality">
-             <property name="minimumSize"><size><width>0</width><height>150</height></size></property>
-            </widget>
-           </item>
-           <item>
-            <widget class="QLabel" name="lbl_prep_log">
-             <property name="text"><string/></property>
-             <property name="wordWrap"><bool>true</bool></property>
-            </widget>
-           </item>
-          </layout>
-         </widget>
-         <widget class="QWidget" name="edaRight">
-          <layout class="QVBoxLayout" name="edaRightLayout">
-           <property name="spacing"><number>0</number></property>
            <property name="leftMargin"><number>0</number></property>
            <property name="topMargin"><number>0</number></property>
            <property name="rightMargin"><number>0</number></property>
            <property name="bottomMargin"><number>0</number></property>
            <item>
-            <widget class="QWidget" name="galleryHost" native="true"/>
+            <layout class="QHBoxLayout" name="edaControls">
+             <property name="spacing"><number>8</number></property>
+             <item><widget class="QLabel" name="lbl_feature"><property name="text"><string>Признак:</string></property></widget></item>
+             <item>
+              <widget class="QComboBox" name="cmb_feature">
+               <property name="minimumSize"><size><width>200</width><height>0</height></size></property>
+              </widget>
+             </item>
+             <item><spacer name="edaSp1"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeType"><enum>QSizePolicy::Fixed</enum></property><property name="sizeHint" stdset="0"><size><width>10</width><height>20</height></size></property></spacer></item>
+             <item><widget class="QLabel" name="lbl_chart"><property name="text"><string>Тип графика:</string></property></widget></item>
+             <item>
+              <widget class="QComboBox" name="cmb_chart">
+               <property name="minimumSize"><size><width>250</width><height>0</height></size></property>
+              </widget>
+             </item>
+             <item><spacer name="edaSp2"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeType"><enum>QSizePolicy::Fixed</enum></property><property name="sizeHint" stdset="0"><size><width>10</width><height>20</height></size></property></spacer></item>
+             <item>
+              <widget class="QPushButton" name="btn_build">
+               <property name="minimumSize"><size><width>130</width><height>34</height></size></property>
+               <property name="text"><string>Построить</string></property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_build_all">
+               <property name="minimumSize"><size><width>150</width><height>34</height></size></property>
+               <property name="text"><string>Все графики</string></property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_eda_balance">
+               <property name="minimumSize"><size><width>170</width><height>34</height></size></property>
+               <property name="text"><string>Дисбаланс классов</string></property>
+               <property name="toolTip"><string>Открыть проверку дисбаланса классов целевой переменной</string></property>
+              </widget>
+             </item>
+             <item>
+              <spacer name="edaSpacer">
+               <property name="orientation"><enum>Qt::Horizontal</enum></property>
+               <property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property>
+              </spacer>
+             </item>
+            </layout>
+           </item>
+           <item>
+            <layout class="QHBoxLayout" name="prepControls">
+             <property name="spacing"><number>8</number></property>
+             <item><widget class="QLabel" name="lbl_fill"><property name="text"><string>Пропуски:</string></property></widget></item>
+             <item>
+              <widget class="QComboBox" name="cmb_fill">
+               <property name="minimumSize"><size><width>230</width><height>0</height></size></property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_fill">
+               <property name="minimumSize"><size><width>110</width><height>34</height></size></property>
+               <property name="text"><string>Применить</string></property>
+              </widget>
+             </item>
+             <item><spacer name="prepSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item>
+             <item>
+              <widget class="QPushButton" name="btn_prep_undo">
+               <property name="minimumSize"><size><width>110</width><height>34</height></size></property>
+               <property name="text"><string>Отменить</string></property>
+              </widget>
+             </item>
+            </layout>
+           </item>
+           <item>
+            <layout class="QHBoxLayout" name="edaCleanControls">
+             <property name="spacing"><number>8</number></property>
+             <item><widget class="QLabel" name="lbl_prep_threshold"><property name="text"><string>Порог |r|:</string></property></widget></item>
+             <item>
+              <widget class="QComboBox" name="cmb_prep_threshold">
+               <property name="minimumSize"><size><width>76</width><height>0</height></size></property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_drop_corr">
+               <property name="minimumSize"><size><width>140</width><height>34</height></size></property>
+               <property name="text"><string>Убрать дубли</string></property>
+              </widget>
+             </item>
+             <item><widget class="QLabel" name="lbl_var_threshold"><property name="text"><string>Порог изм.:</string></property></widget></item>
+             <item>
+              <widget class="QComboBox" name="cmb_var_threshold">
+               <property name="minimumSize"><size><width>76</width><height>0</height></size></property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_drop_var">
+               <property name="minimumSize"><size><width>190</width><height>34</height></size></property>
+               <property name="text"><string>Убрать мало меняющиеся</string></property>
+               <property name="toolTip"><string>Удалить признаки, у которых изменчивость ниже выбранного порога</string></property>
+              </widget>
+             </item>
+             <item><widget class="QLabel" name="lbl_empty_threshold"><property name="text"><string>Пропусков ≥ %:</string></property></widget></item>
+             <item>
+              <widget class="QComboBox" name="cmb_empty_threshold">
+               <property name="minimumSize"><size><width>70</width><height>0</height></size></property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_drop_empty">
+               <property name="minimumSize"><size><width>170</width><height>34</height></size></property>
+               <property name="text"><string>Убрать пустые признаки</string></property>
+               <property name="toolTip"><string>Удалить столбцы, где доля пропусков не ниже порога. Галочки в таблице качества ограничивают набор признаков</string></property>
+              </widget>
+             </item>
+             <item><spacer name="edaCleanSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item>
+            </layout>
+           </item>
+           <item>
+            <widget class="QSplitter" name="edaSplitter">
+             <property name="orientation"><enum>Qt::Horizontal</enum></property>
+             <property name="childrenCollapsible"><bool>false</bool></property>
+             <widget class="QWidget" name="edaLeft">
+              <layout class="QVBoxLayout" name="edaLeftLayout">
+               <property name="spacing"><number>6</number></property>
+               <property name="leftMargin"><number>0</number></property>
+               <property name="topMargin"><number>0</number></property>
+               <property name="rightMargin"><number>8</number></property>
+               <property name="bottomMargin"><number>0</number></property>
+               <item><widget class="QLabel" name="lbl_quality"><property name="text"><string>Качество данных — галочки выбирают факторы для пропусков</string></property><property name="toolTip"><string>Клик по строке строит график справа</string></property></widget></item>
+               <item>
+                <widget class="QTableWidget" name="tbl_quality">
+                 <property name="minimumSize"><size><width>0</width><height>150</height></size></property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QLabel" name="lbl_prep_log">
+                 <property name="text"><string/></property>
+                 <property name="wordWrap"><bool>true</bool></property>
+                </widget>
+               </item>
+              </layout>
+             </widget>
+             <widget class="QWidget" name="edaRight">
+              <layout class="QVBoxLayout" name="edaRightLayout">
+               <property name="spacing"><number>0</number></property>
+               <property name="leftMargin"><number>0</number></property>
+               <property name="topMargin"><number>0</number></property>
+               <property name="rightMargin"><number>0</number></property>
+               <property name="bottomMargin"><number>0</number></property>
+               <item>
+                <widget class="QWidget" name="galleryHost" native="true"/>
+               </item>
+              </layout>
+             </widget>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+         <widget class="QWidget" name="page_eda_balance">
+          <layout class="QVBoxLayout" name="edaBalanceLayout">
+           <property name="spacing"><number>8</number></property>
+           <property name="leftMargin"><number>0</number></property>
+           <property name="topMargin"><number>0</number></property>
+           <property name="rightMargin"><number>0</number></property>
+           <property name="bottomMargin"><number>0</number></property>
+           <item>
+            <layout class="QHBoxLayout" name="edaBalanceHeader">
+             <property name="spacing"><number>8</number></property>
+             <item><widget class="QLabel" name="lbl_eda_balance_title"><property name="text"><string>Дисбаланс классов цели</string></property></widget></item>
+             <item><spacer name="edaBalanceSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item>
+             <item><widget class="QPushButton" name="btn_eda_balance_back"><property name="minimumSize"><size><width>150</width><height>34</height></size></property><property name="text"><string>К анализу</string></property></widget></item>
+            </layout>
+           </item>
+           <item>
+            <widget class="QLabel" name="lbl_eda_balance_target"><property name="text"><string>Цель: —</string></property></widget>
+           </item>
+           <item>
+            <widget class="QLabel" name="lbl_eda_balance_summary"><property name="text"><string/></property><property name="wordWrap"><bool>true</bool></property></widget>
+           </item>
+           <item>
+            <widget class="QWidget" name="edaBalanceGalleryHost" native="true"/>
            </item>
           </layout>
          </widget>
@@ -445,6 +491,11 @@
                 <item row="3" column="5"><widget class="QSpinBox" name="spn_tree_leaf"><property name="minimum"><number>1</number></property><property name="maximum"><number>10000</number></property><property name="value"><number>1</number></property></widget></item>
                 <item row="4" column="0"><widget class="QLabel" name="lbl_tree_leaves"><property name="text"><string>Макс. листьев:</string></property><property name="toolTip"><string>0 — без ограничения</string></property></widget></item>
                 <item row="4" column="1"><widget class="QSpinBox" name="spn_tree_leaves"><property name="maximum"><number>100000</number></property><property name="value"><number>0</number></property><property name="toolTip"><string>0 — без ограничения</string></property></widget></item>
+                <item row="5" column="0" colspan="3"><widget class="QCheckBox" name="chk_balanced"><property name="text"><string>Учитывать дисбаланс классов</string></property></widget></item>
+                <item row="5" column="3" colspan="3"><widget class="QLabel" name="lbl_balanced_hint"><property name="text"><string>веса: n / (классы × частота)</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+                <item row="6" column="0" colspan="6"><widget class="QLabel" name="lbl_split_coverage"><property name="text"><string>Классы по выборкам</string></property></widget></item>
+                <item row="7" column="0" colspan="6" alignment="Qt::AlignLeft"><widget class="QTableWidget" name="tbl_split_coverage"><property name="maximumSize"><size><width>560</width><height>170</height></size></property></widget></item>
+                <item row="8" column="0" colspan="6"><widget class="QLabel" name="lbl_split_warning"><property name="text"><string/></property><property name="wordWrap"><bool>true</bool></property><property name="visible"><bool>false</bool></property></widget></item>
                </layout>
               </item>
              </layout>
@@ -486,13 +537,6 @@
                <property name="topMargin"><number>0</number></property>
                <property name="rightMargin"><number>8</number></property>
                <property name="bottomMargin"><number>0</number></property>
-               <item><widget class="QLabel" name="lbl_equation"><property name="text"><string>Уравнение регрессии</string></property></widget></item>
-               <item>
-                <widget class="QTextEdit" name="txt_equation">
-                 <property name="minimumSize"><size><width>0</width><height>200</height></size></property>
-                 <property name="readOnly"><bool>true</bool></property>
-                </widget>
-               </item>
                <item><widget class="QLabel" name="lbl_weights"><property name="text"><string>Веса модели</string></property></widget></item>
                <item><widget class="QTableWidget" name="tbl_weights"/></item>
               </layout>
@@ -631,15 +675,15 @@
          <property name="spacing"><number>10</number></property>
          <item><widget class="QLabel" name="lbl_eval_model"><property name="text"><string>Сохранённая модель</string></property></widget></item>
          <item>
-          <widget class="QComboBox" name="cmb_eval_model">
-           <property name="minimumSize"><size><width>340</width><height>0</height></size></property>
-          </widget>
-         </item>
-         <item><spacer name="evalModelSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item>
-        </layout>
-       </item>
-       <item>
-        <layout class="QHBoxLayout" name="evalTop">
+           <widget class="QComboBox" name="cmb_eval_model">
+            <property name="minimumSize"><size><width>340</width><height>0</height></size></property>
+           </widget>
+          </item>
+          <item><spacer name="evalModelSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item>
+         </layout>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="evalTop">
          <property name="spacing"><number>10</number></property>
          <item>
           <widget class="QFrame" name="box_metrics">
@@ -668,6 +712,46 @@
             <item><widget class="QTableWidget" name="tbl_compare"/></item>
            </layout>
           </widget>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="evalThresholdRow">
+         <property name="spacing"><number>10</number></property>
+         <item><widget class="QLabel" name="lbl_eval_metric"><property name="text"><string>Метрика:</string></property></widget></item>
+         <item><widget class="QComboBox" name="cmb_eval_metric"><property name="minimumSize"><size><width>150</width><height>0</height></size></property></widget></item>
+         <item><widget class="QLabel" name="lbl_eval_threshold"><property name="text"><string>Порог:</string></property></widget></item>
+         <item><widget class="QComboBox" name="cmb_eval_threshold"><property name="minimumSize"><size><width>90</width><height>0</height></size></property></widget></item>
+         <item><widget class="QPushButton" name="btn_eval_test"><property name="minimumSize"><size><width>200</width><height>34</height></size></property><property name="text"><string>Проверить на тесте</string></property></widget></item>
+         <item><widget class="QPushButton" name="btn_eval_back"><property name="minimumSize"><size><width>190</width><height>34</height></size></property><property name="text"><string>Вернуться к подбору</string></property><property name="visible"><bool>false</bool></property></widget></item>
+         <item><widget class="QLabel" name="lbl_result_threshold"><property name="text"><string/></property></widget></item>
+         <item><spacer name="evalThresholdSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item>
+        </layout>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="metricsDetails">
+         <property name="spacing"><number>12</number></property>
+         <item>
+          <layout class="QVBoxLayout" name="confusionBox">
+           <property name="spacing"><number>6</number></property>
+           <item>
+            <layout class="QHBoxLayout" name="confusionHead">
+             <property name="spacing"><number>8</number></property>
+             <item><widget class="QLabel" name="lbl_confusion"><property name="text"><string>Матрица ошибок</string></property></widget></item>
+             <item><widget class="QLabel" name="lbl_confusion_class"><property name="text"><string>Класс:</string></property></widget></item>
+             <item><widget class="QComboBox" name="cmb_confusion_class"><property name="minimumSize"><size><width>110</width><height>0</height></size></property></widget></item>
+             <item><spacer name="confusionHeadSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>10</width><height>10</height></size></property></spacer></item>
+            </layout>
+           </item>
+           <item><widget class="QTableWidget" name="tbl_confusion"/></item>
+          </layout>
+         </item>
+         <item>
+          <layout class="QVBoxLayout" name="predictionsBox">
+           <property name="spacing"><number>6</number></property>
+           <item><widget class="QLabel" name="lbl_predictions"><property name="text"><string>Вероятности классов для каждого объекта</string></property></widget></item>
+           <item><widget class="QTableWidget" name="tbl_predictions"/></item>
+          </layout>
          </item>
         </layout>
        </item>

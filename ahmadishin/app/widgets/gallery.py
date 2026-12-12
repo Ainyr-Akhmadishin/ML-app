@@ -12,6 +12,7 @@ class PlotView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._pixmap: QPixmap | None = None
+        self._message = ""
         self.setMinimumSize(320, 240)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setAutoFillBackground(False)
@@ -27,6 +28,11 @@ class PlotView(QWidget):
 
     def clear(self) -> None:
         self._pixmap = None
+        self._message = ""
+        self.update()
+
+    def set_message(self, text: str) -> None:
+        self._message = text or ""
         self.update()
 
     def paintEvent(self, event) -> None:
@@ -44,6 +50,13 @@ class PlotView(QWidget):
             painter.setPen(QColor("#dbe3f2"))
             painter.setBrush(Qt.NoBrush)
             painter.drawRoundedRect(rect, 10, 10)
+            if self._message:
+                painter.setPen(QColor("#7b8aa5"))
+                font = painter.font()
+                font.setPointSize(max(10, font.pointSize()))
+                painter.setFont(font)
+                painter.drawText(rect.adjusted(16, 16, -16, -16),
+                                 Qt.AlignCenter | Qt.TextWordWrap, self._message)
             return
 
         target = rect.adjusted(10, 10, -10, -10)
@@ -144,6 +157,16 @@ class PlotGallery(QFrame):
         self.slider.setMaximum(0)
         self._update_view()
 
+    def show_message(self, text: str) -> None:
+        """Заглушка вместо пустого графика."""
+        self._items = []
+        self._index = 0
+        self.slider.setMaximum(0)
+        self.controls.setVisible(False)
+        self.caption.setText(text)
+        self.caption.setVisible(False)
+        self.view.set_message(text)
+
     def show_prev(self) -> None:
         if self._index > 0:
             self.slider.setValue(self._index - 1)
@@ -167,6 +190,7 @@ class PlotGallery(QFrame):
             self.view.clear()
             return
 
+        self.view.set_message("")
         self._index = max(0, min(self._index, total - 1))
         data, title = self._items[self._index]
 

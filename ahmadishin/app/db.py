@@ -99,6 +99,13 @@ CREATE TABLE IF NOT EXISTS split_info (
     share     REAL
 );
 
+CREATE TABLE IF NOT EXISTS split_class (
+    model_id  INTEGER REFERENCES model(id),
+    part      TEXT,
+    class     TEXT,
+    n_objects INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS metric_value (
     model_id INTEGER REFERENCES model(id),
     part     TEXT,
@@ -151,6 +158,11 @@ class Database:
             if name not in columns:
                 con.execute(f"ALTER TABLE hypothesis ADD COLUMN {name} {kind}")
         con.execute("UPDATE hypothesis SET kind='stat' WHERE kind IS NULL")
+        # Разбиение по классам: таблица появилась позже (новые базы — из SCHEMA).
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS split_class ("
+            " model_id INTEGER REFERENCES model(id), part TEXT,"
+            " class TEXT, n_objects INTEGER)")
         con.commit()
 
     def _connect(self) -> sqlite3.Connection:
@@ -270,6 +282,19 @@ class Database:
             )
             return int(cur.lastrowid)
 
+    def save_model_params(self, model_id: int, params: dict) -> None:
+        """JSON-параметры классификации (порог, классы, баланс, матрица и т.п.)."""
+        import json
+        rows = [(model_id, str(k), json.dumps(v, ensure_ascii=False))
+                for k, v in params.items()]
+        if not rows:
+            return
+        with self._connect() as con:
+            con.executemany(
+                "INSERT INTO model_param (model_id, name, value) VALUES (?,?,?)",
+                rows,
+            )
+
     def save_weights(self, model_id: int, coefs) -> None:
         rows = [(model_id, str(row["Фактор"]), float(row["Коэффициент"]),
                  float(row["Вклад, %"]), int(row["Ранг"]))
@@ -285,11 +310,12 @@ class Database:
                      conf: float = 0.95) -> None:
         parts = ("train", "val", "test")
         ci = ci or {}
+        total = sum(int(n) for n in split) or 1
         with self._connect() as con:
             for part, n_objects in zip(parts, split):
                 con.execute(
                     "INSERT INTO split_info (model_id, part, n_objects, share) VALUES (?,?,?,?)",
-                    (model_id, part, int(n_objects), 0.0),
+                    (model_id, part, int(n_objects), float(n_objects) / total),
                 )
                 values = metrics.get(part)
                 if not values:
@@ -306,6 +332,46 @@ class Database:
                          None if high is None else float(high),
                          int(n_boot) if low is not None else 0, float(conf)),
                     )
+
+    def save_split_classes(self, model_id: int, coverage: dict | None) -> None:
+        """Разбиение «класс × выборка» — как было при обучении модели."""
+        if not coverage:
+            return
+        counts = coverage.get("counts") or {}
+        parts = coverage.get("parts") or []
+        rows = [(model_id, str(part), str(label), int(value))
+                for label, per_part in counts.items()
+                for part, value in (per_part or {}).items()
+                if part in parts]
+        if not rows:
+            return
+        with self._connect() as con:
+            con.executemany(
+                "INSERT INTO split_class (model_id, part, class, n_objects)"
+                " VALUES (?,?,?,?)", rows,
+            )
+
+    def load_split_classes(self, model_id: int) -> dict | None:
+        """Восстанавливает покрытие классов в формате class_coverage()."""
+        with self._connect() as con:
+            cur = con.execute(
+                "SELECT part, class, n_objects FROM split_class WHERE model_id=?",
+                (model_id,),
+            )
+            rows = cur.fetchall()
+        if not rows:
+            return None
+        order = [name for name in ("train", "val", "test")
+                 if any(part == name for part, _cls, _n in rows)]
+        labels = sorted({str(label) for _part, label, _n in rows})
+        counts = {label: {name: 0 for name in order} for label in labels}
+        for part, label, n_objects in rows:
+            counts[str(label)][str(part)] = int(n_objects or 0)
+        missing = [{"class": label, "part": name}
+                   for label in labels for name in order
+                   if counts[label][name] == 0]
+        return {"parts": order, "labels": labels, "counts": counts,
+                "missing": missing}
 
     def list_models(self, task_id: int) -> list[dict]:
         with self._connect() as con:
@@ -336,6 +402,30 @@ class Database:
                                for f, v, i, r in cur.fetchall()]
 
             cur = con.execute(
+                "SELECT name, value FROM model_param WHERE model_id=?", (model_id,),
+            )
+            params: dict = {}
+            import json
+            for name, value in cur.fetchall():
+                try:
+                    params[str(name)] = json.loads(value)
+                except (TypeError, ValueError):
+                    params[str(name)] = value
+            record["params"] = params
+            record["classes"] = params.get("classes", [])
+            record["class_mode"] = params.get("class_mode", "")
+            record["binary"] = params.get("binary", True)
+            record["imbalanced"] = params.get("imbalanced", False)
+            record["balance"] = params.get("balance", {})
+            record["balanced"] = params.get("balanced", False)
+            record["threshold"] = params.get("threshold", 0.5)
+            record["thresholds"] = params.get("thresholds", [0.5])
+            record["threshold_source"] = params.get("threshold_source", "test")
+            record["predictions"] = params.get("predictions", [])
+            record["val_predictions"] = params.get("val_predictions", [])
+            record["confusion"] = params.get("confusion")
+
+            cur = con.execute(
                 "SELECT part, metric, value, ci_low, ci_high, n_boot, conf"
                 " FROM metric_value WHERE model_id=?",
                 (model_id,),
@@ -359,11 +449,17 @@ class Database:
             sizes = dict(cur.fetchall())
             record["split"] = (sizes.get("train", 0), sizes.get("val", 0),
                                sizes.get("test", 0))
-            return record
+
+        # Покрытие классов: сначала из отдельной таблицы, для старых
+        # записей — из JSON-параметров.
+        record["class_coverage"] = (self.load_split_classes(model_id)
+                                    or params.get("class_coverage"))
+        return record
 
     def delete_model(self, model_id: int) -> None:
         with self._connect() as con:
-            for table in ("weight", "metric_value", "split_info", "model_param"):
+            for table in ("weight", "metric_value", "split_info",
+                          "split_class", "model_param"):
                 con.execute(f"DELETE FROM {table} WHERE model_id=?", (model_id,))
             con.execute("DELETE FROM model WHERE id=?", (model_id,))
 

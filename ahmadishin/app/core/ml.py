@@ -3,16 +3,37 @@
 import numpy as np
 import pandas as pd
 from scipy import stats
-from sklearn.linear_model import LinearRegression
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from sklearn.model_selection import KFold, train_test_split
-from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
-from sklearn.tree import DecisionTreeRegressor
+from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.metrics import (accuracy_score, confusion_matrix, f1_score,
+                             mean_absolute_error, mean_squared_error,
+                             precision_score, r2_score, recall_score)
+from sklearn.model_selection import (KFold, StratifiedKFold,
+                                     train_test_split)
+from sklearn.preprocessing import (LabelEncoder, MinMaxScaler, RobustScaler,
+                                   StandardScaler)
+from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 MIN_CORR = 0.1
 MIN_OMEGA = 0.02
 BOOTSTRAP_ITERS = 1000
 BOOTSTRAP_CONF = 0.95
+IMBALANCE_RATIO = 2.0
+THRESHOLD_MAX_POINTS = 7
+MAX_CLASS_TARGET_VALUES = 20
+CLASS_RATE_METRICS = ("Accuracy", "Precision", "Recall", "F1",
+                      "Precision (macro)", "Precision (weighted)",
+                      "Recall (macro)", "Recall (weighted)")
+CLASS_COUNT_METRICS = ("TP", "FP", "TN", "FN")
+CLASS_METRICS = CLASS_RATE_METRICS + CLASS_COUNT_METRICS
+# Набор для бинарной задачи: macro/weighted совпадают по смыслу с обычными.
+CLASS_BINARY_METRICS = ("Accuracy", "Precision", "Recall", "F1",
+                        "TP", "FP", "TN", "FN")
+# Набор для многокласса: precision/recall в двух усреднениях.
+CLASS_MULTI_METRICS = ("Accuracy", "Precision (macro)", "Precision (weighted)",
+                       "Recall (macro)", "Recall (weighted)", "F1",
+                       "TP", "FP", "TN", "FN")
+LEAK_KEYWORDS = ("value_price_usd", "sale_price_usd", "child_min_price",
+                 "child_max_price", "child_count")
 
 
 def coerce_numeric(series: pd.Series, threshold: float = 0.9) -> pd.Series:
@@ -72,12 +93,51 @@ def correlations(df: pd.DataFrame, target: str, factors: list[str]) -> pd.DataFr
             r = pair.iloc[:, 0].corr(pair.iloc[:, 1])
         rows.append({"Признак": col, "Корреляция с целью": None if pd.isna(r) else round(float(r), 4)})
     out = pd.DataFrame(rows)
-    return out.reindex(out["Корреляция с целью"].abs().sort_values(ascending=False).index).reset_index(drop=True)
+    order = pd.to_numeric(out["Корреляция с целью"], errors="coerce").abs()
+    return out.reindex(order.sort_values(ascending=False).index).reset_index(drop=True)
 
 
 def detect_kind(series: pd.Series) -> str:
     return ("Числовой" if pd.api.types.is_numeric_dtype(coerce_numeric(series))
             else "Категориальный")
+
+
+def split_columns(df: pd.DataFrame) -> tuple[list[str], list[str]]:
+    """Делит столбцы на числовые и категориальные (без цели и утечек)."""
+    numeric: list[str] = []
+    categorical: list[str] = []
+    for col in df.columns:
+        name = str(col)
+        if any(k in name.lower() for k in LEAK_KEYWORDS):
+            continue
+        if detect_kind(df[col]) == "Числовой":
+            numeric.append(name)
+        else:
+            categorical.append(name)
+    return numeric, categorical
+
+
+def target_columns(df: pd.DataFrame, task: str) -> list[str]:
+    """Кандидаты в цель по типу задачи.
+
+    Регрессия — числовые столбцы. Классификация — категориальные, а также
+    числовые с малым числом уникальных значений (бинарные 0/1 и подобные).
+    """
+    numeric, categorical = split_columns(df)
+    if task == "Регрессия":
+        return numeric
+    low_cardinality = [c for c in numeric
+                       if df[c].nunique(dropna=True) <= MAX_CLASS_TARGET_VALUES]
+    return categorical + low_cardinality
+
+
+def task_kind(df: pd.DataFrame, target: str) -> str:
+    """Тип задачи по цели: классификация, если категориальная или мало значений."""
+    if target not in df.columns:
+        return "Регрессия"
+    if detect_kind(df[target]) != "Числовой":
+        return "Классификация"
+    return "Классификация" if df[target].nunique(dropna=True) <= 20 else "Регрессия"
 
 
 def suggest_criterion(series: pd.Series) -> str:
@@ -140,7 +200,11 @@ SCALERS = {
 ALGORITHMS = {
     "Линейная регрессия": LinearRegression,
     "Дерево решений": DecisionTreeRegressor,
+    "Логистическая регрессия": LogisticRegression,
+    "Дерево классификации": DecisionTreeClassifier,
 }
+
+CLASSIFICATION_ALGOS = ("Логистическая регрессия", "Дерево классификации")
 
 
 def tree_kwargs(params: dict | None) -> dict:
@@ -193,7 +257,17 @@ def association_strength(series: pd.Series, y: pd.Series,
 def factor_profile(df: pd.DataFrame, target: str, columns: list[str],
                    corr_threshold: float = 0.9) -> pd.DataFrame:
     """Характеристики факторов: тип, уникальные, связь с целью и дубли."""
-    y = pd.to_numeric(df[target], errors="coerce") if target in df.columns else None
+    raw_target = df[target] if target in df.columns else None
+    categorical_target = (raw_target is not None
+                          and not pd.api.types.is_numeric_dtype(
+                              coerce_numeric(raw_target)))
+    y = (pd.to_numeric(raw_target, errors="coerce")
+         if raw_target is not None and not categorical_target else None)
+    # Для категориальной цели связь считаем через η/ω², а не корреляцию.
+    y_codes = None
+    if categorical_target:
+        codes = pd.factorize(raw_target)[0]
+        y_codes = pd.Series(codes, index=df.index).where(raw_target.notna())
     rows = []
     numeric = {}
 
@@ -215,6 +289,14 @@ def factor_profile(df: pd.DataFrame, target: str, columns: list[str],
                         r = float(value)
             else:
                 eta, omega2 = association_strength(series, y)
+        elif y_codes is not None:
+            if is_numeric:
+                # Группировка — класс цели, значение — числовой фактор.
+                eta, omega2 = association_strength(as_text(raw_target), coerced)
+            else:
+                eta, omega2 = association_strength(series, y_codes)
+            if eta is not None:
+                r = float(eta)
 
         rows.append({
             "Признак": str(col),
@@ -788,7 +870,8 @@ def _encode(df: pd.DataFrame, factors: list[str], categorical: list[str],
 def _fit_pipeline(frames: dict[str, pd.DataFrame], y_train: pd.Series,
                   factors: list[str], categorical: list[str], encoder: str,
                   scaler_name: str, algo: str,
-                  tree_params: dict | None = None):
+                  tree_params: dict | None = None,
+                  balanced: bool = False):
     """Кодирует все части по статистикам train, масштабирует и обучает модель."""
     X_train_enc, means, fallback, cats = _encode(frames["train"], factors, categorical,
                                                  encoder, y_train)
@@ -817,7 +900,12 @@ def _fit_pipeline(frames: dict[str, pd.DataFrame], y_train: pd.Series,
             matrices[name] = scaler.transform(matrices[name])
 
     algo_cls = ALGORITHMS.get(algo, LinearRegression)
-    kwargs = tree_kwargs(tree_params) if algo == "Дерево решений" else {}
+    kwargs = (tree_kwargs(tree_params)
+              if algo in ("Дерево решений", "Дерево классификации") else {})
+    # Взвешивание классов: редким классам больший вес. Работает только для
+    # классификаторов, которые поддерживают class_weight (логистика и дерево).
+    if balanced and algo in CLASSIFICATION_ALGOS:
+        kwargs["class_weight"] = "balanced"
     model = algo_cls(**kwargs)
     model.fit(matrices["train"], y_train.to_numpy(dtype=float))
     return model, keep, matrices
@@ -829,6 +917,382 @@ def _metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, float]:
         "MAE": float(mean_absolute_error(y_true, y_pred)),
         "MSE": float(mean_squared_error(y_true, y_pred)),
     }
+
+
+CLASS_SUMMARY_METRICS = ("Accuracy", "Precision", "Recall", "F1")
+
+
+def class_mode(values) -> str:
+    """Бинарная или многоклассовая классификация по числу классов."""
+    series = pd.Series(values).dropna().astype(str)
+    return "Бинарная" if series.nunique() <= 2 else "Многоклассовая"
+
+
+def class_balance(values) -> dict:
+    """Проверка дисбаланса классов: частоты, доли, отношение, флаг."""
+    series = pd.Series(values).dropna().astype(str)
+    counts = series.value_counts()
+    total = int(counts.sum()) or 1
+    shares = {str(k): float(v) / total for k, v in counts.items()}
+    if len(counts) <= 1:
+        return {"counts": {str(k): int(v) for k, v in counts.items()},
+                "shares": shares, "ratio": 1.0, "imbalanced": False}
+    majority = float(counts.max())
+    minority = float(counts.min())
+    ratio = majority / minority if minority else float("inf")
+    return {
+        "counts": {str(k): int(v) for k, v in counts.items()},
+        "shares": shares,
+        "ratio": ratio,
+        "imbalanced": ratio >= IMBALANCE_RATIO,
+    }
+
+
+def _class_metrics(y_true: np.ndarray, y_pred: np.ndarray,
+                   labels: list | None = None,
+                   binary: bool = True) -> dict[str, float]:
+    """Метрики классификации: Accuracy, Precision, Recall, F1, TP/FP/TN/FN.
+
+    Для бинарной задачи Precision/Recall/F1 считаются по положительному
+    классу (второму в отсортированном списке). Для многоклассовой добавляются
+    два усреднения: macro (среднее по классам, все классы равноправны) и
+    weighted (среднее с весом числа объектов класса).
+    TP/FP/TN/FN для многоклассовой задачи — micro-суммы по всем классам.
+    Предсказания -1 (объект ниже порога уверенности) исключаются: метрики
+    считаются по объектам, для которых модель дала прогноз.
+    """
+    yt = np.asarray(y_true)
+    yp = np.asarray(y_pred)
+    total = len(yt)
+    keep = yp >= 0
+    if not keep.all():
+        yt, yp = yt[keep], yp[keep]
+    if len(yt) == 0:
+        out = {name: 0.0 for name in CLASS_METRICS}
+        out["Coverage"] = 0.0
+        return out
+    out: dict[str, float] = {}
+    if binary:
+        known = [0, 1]
+        precision = precision_score(yt, yp, pos_label=1, average="binary",
+                                    labels=known, zero_division=0)
+        recall = recall_score(yt, yp, pos_label=1, average="binary",
+                              labels=known, zero_division=0)
+        f1 = f1_score(yt, yp, pos_label=1, average="binary", labels=known,
+                      zero_division=0)
+        out = {
+            "Precision": float(precision),
+            "Recall": float(recall),
+            "F1": float(f1),
+            "Precision (macro)": float(precision),
+            "Recall (macro)": float(recall),
+            "Precision (weighted)": float(precision),
+            "Recall (weighted)": float(recall),
+        }
+    else:
+        precision = precision_score(yt, yp, average="macro", zero_division=0)
+        recall = recall_score(yt, yp, average="macro", zero_division=0)
+        f1 = f1_score(yt, yp, average="macro", zero_division=0)
+        precision_w = precision_score(yt, yp, average="weighted", zero_division=0)
+        recall_w = recall_score(yt, yp, average="weighted", zero_division=0)
+        out = {
+            "Precision": float(precision),
+            "Recall": float(recall),
+            "F1": float(f1),
+            "Precision (macro)": float(precision),
+            "Recall (macro)": float(recall),
+            "Precision (weighted)": float(precision_w),
+            "Recall (weighted)": float(recall_w),
+        }
+
+    try:
+        matrix = confusion_matrix(yt, yp, labels=[0, 1] if binary else None)
+    except ValueError:
+        matrix = np.zeros((1, 1), dtype=int)
+    if binary and matrix.shape == (2, 2):
+        tn, fp, fn, tp = matrix.ravel()
+        tp, fp, tn, fn = int(tp), int(fp), int(tn), int(fn)
+    else:
+        n_samples = int(matrix.sum())
+        classes = max(int(matrix.shape[0]), 1)
+        tp = int(np.trace(matrix))
+        fp = int(n_samples - tp)
+        fn = int(n_samples - tp)
+        # Micro по K бинарным one-vs-rest: TN = NK - TP - FP - FN.
+        tn = int(classes * n_samples - tp - fp - fn)
+
+    out.update({
+        "Accuracy": float(accuracy_score(yt, yp)),
+        "Coverage": float(len(yt) / total) if total else 0.0,
+        "TP": float(tp),
+        "FP": float(fp),
+        "TN": float(tn),
+        "FN": float(fn),
+    })
+    return out
+
+
+def class_predictions(proba: np.ndarray, threshold: float = 0.5,
+                      binary: bool = True) -> np.ndarray:
+    """Классы по вероятностям.
+
+    Бинарная задача — порог по вероятности положительного класса.
+    Многоклассовая — argmax; объекты с максимальной вероятностью ниже порога
+    получают -1 («отказ от прогноза»), т.е. порог задаёт требуемую уверенность.
+    """
+    values = np.asarray(proba, dtype=float)
+    if binary and values.ndim == 2 and values.shape[1] >= 2:
+        return (values[:, 1] >= float(threshold)).astype(int)
+    if values.ndim == 2:
+        best = np.argmax(values, axis=1).astype(int)
+        confident = values.max(axis=1) >= float(threshold)
+        return np.where(confident, best, -1).astype(int)
+    return (values >= float(threshold)).astype(int)
+
+
+def ovr_confusion(predictions: list[dict], classes: list[str],
+                  label_index: int) -> list[list[int]] | None:
+    """Матрица ошибок 2x2 для одного класса: «класс / прочее».
+
+    «Ниже порога уверенности» — это отсутствие прогноза, а не отдельный
+    класс: объект не выбрасывается. Если факт совпадает с целевым классом,
+    он попадает в FN, иначе в TN. Поэтому сумма четырёх ячеек равна числу
+    объектов, а строка класса — числу фактических объектов класса.
+    Порядок строк/колонок: [класс, прочее].
+    """
+    labels = [str(c) for c in (classes or [])]
+    if not labels or not 0 <= label_index < len(labels):
+        return None
+    target = labels[label_index]
+    rows: list[tuple[bool, bool]] = []
+    for row in predictions or []:
+        rows.append((str(row.get("y_true", "")) == target,
+                     str(row.get("predicted", "")) == target))
+    if not rows:
+        return None
+    tp = sum(1 for fact, pred in rows if fact and pred)
+    fn = sum(1 for fact, pred in rows if fact and not pred)
+    fp = sum(1 for fact, pred in rows if not fact and pred)
+    tn = sum(1 for fact, pred in rows if not fact and not pred)
+    return [[tp, fn], [fp, tn]]
+
+
+def class_ovr_metrics(predictions: list[dict], classes: list[str],
+                      label_index: int) -> dict[str, float]:
+    """Метрики 2x2 «класс / прочее» по выбранному классу.
+
+    Считаются по всем объектам: отсутствие прогноза («ниже порога») — это
+    не отдельный класс, а «класс не предсказан» (FN для фактов класса,
+    TN для остальных). Поэтому TP+FN = числу фактов класса, а TP+TN+FP+FN =
+    числу объектов.
+    """
+    labels = [str(c) for c in (classes or [])]
+    matrix = ovr_confusion(predictions, labels, label_index)
+    if not matrix:
+        return {}
+    (tp, fn), (fp, tn) = matrix
+    total = tp + fn + fp + tn
+    if total == 0:
+        return {}
+    precision = tp / (tp + fp) if tp + fp else 0.0
+    recall = tp / (tp + fn) if tp + fn else 0.0
+    f1 = (2 * precision * recall / (precision + recall)
+          if precision + recall else 0.0)
+    predicted_count = sum(1 for row in predictions or []
+                          if str(row.get("predicted", "")) in labels)
+    return {
+        "Accuracy": (tp + tn) / total,
+        "Precision": precision,
+        "Recall": recall,
+        "F1": f1,
+        "TP": float(tp),
+        "FP": float(fp),
+        "TN": float(tn),
+        "FN": float(fn),
+        "Coverage": predicted_count / total,
+    }
+
+
+def build_thresholds(proba: np.ndarray, limit: int = THRESHOLD_MAX_POINTS,
+                     binary: bool = True) -> list[float]:
+    """До `limit` порогов из вероятностей, предложенных объектам.
+
+    Бинарная задача — вероятности положительного класса. Многоклассовая —
+    максимальная вероятность объекта (порог уверенности). Значения прореживаются
+    по квантилям распределения, плюс всегда добавляется 0.5.
+    """
+    if proba is None or len(proba) == 0:
+        return [0.5]
+    values = np.asarray(proba, dtype=float)
+    multi = values.ndim == 2 and values.shape[1] > 2
+    if multi:
+        values = values.max(axis=1)
+    elif values.ndim == 2 and values.shape[1] == 2:
+        values = values[:, 1]
+    values = np.ravel(values)
+    values = values[np.isfinite(values)]
+    values = values[(values >= 0.0) & (values <= 1.0)]
+    if len(values) == 0:
+        return [0.5]
+    unique = np.unique(np.round(values, 4))
+    # Берём репрезентативные вероятности по квантилям, а не первые попавшиеся.
+    target = max(1, int(limit) - 1)  # одно место оставляем под 0.5
+    if len(unique) > target or multi:
+        # Для многокласса не берём крайние значения: порог, равный максимуму
+        # вероятности, отбрасывал бы все объекты («отказ от прогноза»).
+        span = (0.05, 0.95) if multi else (0.0, 1.0)
+        quantiles = np.linspace(*span, min(target, len(unique)))
+        picks = np.quantile(unique, quantiles)
+        # Привязываем к ближайшей реальной вероятности, убираем дубли.
+        unique = np.unique(np.array([unique[np.abs(unique - p).argmin()]
+                                     for p in picks]))
+    thresholds = {0.5, *(round(float(v), 4) for v in unique)}
+    return sorted(thresholds)
+
+
+def recompute_at_threshold(predictions: list[dict], classes: list[str],
+                          binary: bool = True,
+                          threshold: float = 0.5) -> dict:
+    """Пересчёт метрик/матрицы/предсказаний при смене порога.
+
+    Работает по сохранённым вероятностям объектов (без переобучения модели).
+    Для многоклассовой задачи порог не применяется — используется argmax.
+    """
+    if not predictions:
+        return {"metrics": {}, "confusion": None, "predictions": []}
+    labels = [str(c) for c in (classes or [])]
+    if not labels:
+        return {"metrics": {}, "confusion": None, "predictions": predictions}
+    codes = {label: i for i, label in enumerate(labels)}
+
+    y_true = np.array([
+        int(row["y_true_code"]) if row.get("y_true_code") is not None
+        else codes.get(str(row.get("y_true")), -1)
+        for row in predictions], dtype=int)
+
+    def class_index(i: int) -> int:
+        row = predictions[i]
+        matrix = row.get("proba")
+        if not binary and isinstance(matrix, (list, tuple)):
+            values = np.asarray(matrix, dtype=float)
+            best = int(np.argmax(values))
+            # Порог уверенности: объекты ниже порога не получают прогноз.
+            return best if values[best] >= float(threshold) else -1
+        value = row.get("probability")
+        if value is None:
+            return codes.get(str(row.get("predicted")), 0)
+        return int(float(value) >= float(threshold))
+
+    y_pred = np.array([class_index(i) for i in range(len(predictions))],
+                      dtype=int)
+    keep = (y_true >= 0) & (y_pred >= 0)
+    total = int(len(y_true))
+    covered = int(keep.sum())
+    if not keep.all():
+        y_true, y_pred = y_true[keep], y_pred[keep]
+
+    metrics = _class_metrics(y_true, y_pred, labels, binary)
+    # Покрытие — доля объектов с прогнозом от всех; _class_metrics видит
+    # только отфильтрованные строки, поэтому считаем здесь.
+    metrics["Coverage"] = covered / total if total else 0.0
+    try:
+        matrix = confusion_matrix(y_true, y_pred, labels=list(range(len(labels))))
+        confusion = matrix.tolist()
+    except ValueError:
+        confusion = None
+
+    rows = []
+    for i, row in enumerate(predictions):
+        idx = class_index(i)
+        if idx < 0:
+            predicted = "ниже порога"
+        elif idx < len(labels):
+            predicted = labels[idx]
+        else:
+            predicted = ""
+        rows.append({
+            "y_true": row.get("y_true"),
+            "y_true_code": row.get("y_true_code"),
+            "probability": row.get("probability"),
+            "proba": row.get("proba"),
+            "predicted": predicted,
+        })
+    return {"metrics": metrics, "confusion": confusion, "predictions": rows}
+
+
+def class_probabilities(model, matrix: np.ndarray) -> np.ndarray | None:
+    """Вероятности классов (predict_proba), если модель их умеет."""
+    if not hasattr(model, "predict_proba"):
+        return None
+    try:
+        return np.asarray(model.predict_proba(matrix), dtype=float)
+    except Exception:
+        return None
+
+
+def class_rows(y_true: np.ndarray, proba: np.ndarray, labels: list[str],
+               binary: bool, threshold: float) -> list[dict]:
+    """Строки «факт / вероятность / прогноз» для одной выборки."""
+    rows: list[dict] = []
+    labels = [str(c) for c in (labels or [])]
+    if proba is None or np.asarray(proba).ndim != 2:
+        return rows
+    proba = np.asarray(proba, dtype=float)
+    for i, true_code in enumerate(y_true):
+        code = int(true_code)
+        row = {
+            "y_true": labels[code] if labels and code < len(labels) else str(code),
+            "y_true_code": code,
+            "probability": None,
+            "proba": [float(v) for v in proba[i]],
+            "predicted": "",
+        }
+        if binary and proba.shape[1] >= 2:
+            row["probability"] = float(proba[i, 1])
+            row["predicted"] = (labels[1] if proba[i, 1] >= threshold
+                                else (labels[0] if labels else "0"))
+        else:
+            row["probability"] = float(proba[i].max())
+            if proba[i].max() >= threshold:
+                idx = int(np.argmax(proba[i]))
+                row["predicted"] = (labels[idx] if idx < len(labels) else str(idx))
+            else:
+                row["predicted"] = "ниже порога"
+        rows.append(row)
+    return rows
+
+
+def bootstrap_ci_class(y_true, y_pred, labels: list | None = None,
+                       binary: bool = True, iters: int = BOOTSTRAP_ITERS,
+                       conf: float = BOOTSTRAP_CONF,
+                       seed: int = 42) -> dict[str, tuple[float, float]]:
+    """Доверительный интервал метрик классификации через бутстрэп."""
+    yt = np.asarray(y_true)
+    yp = np.asarray(y_pred)
+    n = len(yt)
+    if n < 5 or iters < 10:
+        return {}
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, n, size=(iters, n))
+    samples = []
+    for row in idx:
+        try:
+            samples.append(_class_metrics(yt[row], yp[row], labels, binary))
+        except Exception:
+            continue
+    if not samples:
+        return {}
+    tail = (1.0 - conf) / 2.0 * 100.0
+    out = {}
+    for name in CLASS_RATE_METRICS:
+        values = np.array([s[name] for s in samples], dtype=float)
+        values = values[np.isfinite(values)]
+        if len(values) < 10:
+            continue
+        low, high = np.nanpercentile(values, [tail, 100.0 - tail])
+        if np.isfinite(low) and np.isfinite(high):
+            out[name] = (float(low), float(high))
+    return out
 
 
 def bootstrap_ci(y_true, y_pred, iters: int = BOOTSTRAP_ITERS,
@@ -861,34 +1325,159 @@ def bootstrap_ci(y_true, y_pred, iters: int = BOOTSTRAP_ITERS,
     return out
 
 
+def class_coverage(parts: dict[str, tuple[pd.DataFrame, pd.Series]]) -> dict:
+    """Сколько объектов каждого класса попало в каждую выборку.
+
+    Возвращает части, список классов, счётчики и перечень «класс — часть»,
+    где класс отсутствует (нулевое покрытие).
+    """
+    names = [name for name in ("train", "val", "test") if name in parts]
+    labels = sorted({str(value) for name in names
+                     for value in parts[name][1].dropna().tolist()})
+    counts = {label: {name: 0 for name in names} for label in labels}
+    for name in names:
+        series = parts[name][1].astype(str)
+        value_counts = series.value_counts()
+        for label in labels:
+            counts[label][name] = int(value_counts.get(label, 0))
+    missing = [{"class": label, "part": name}
+               for label in labels for name in names
+               if counts[label][name] == 0]
+    return {"parts": names, "labels": labels, "counts": counts,
+            "missing": missing}
+
+
+def _ensure_class_coverage(parts: dict[str, tuple[pd.DataFrame, pd.Series]]) -> None:
+    """Гарантирует наличие каждого класса в каждой выборке.
+
+    Если класс пропал из выборки, объект переносится из выборки, где этого
+    класса с избытком; для сохранения размера выборок выполняется обмен
+    с объектом другого класса.
+    """
+    names = [name for name in ("train", "val", "test") if name in parts]
+    if len(names) < 2:
+        return
+    labels = sorted({str(value) for name in names
+                     for value in parts[name][1].dropna().tolist()})
+    if not labels:
+        return
+    # Ограничение на число правок: каждая правка исправляет одно пропускание.
+    for _guard in range(4 * len(labels) * len(names)):
+        counts = {name: parts[name][1].astype(str).value_counts().to_dict()
+                  for name in names}
+        missing = [(name, label) for name in names for label in labels
+                   if counts[name].get(label, 0) == 0
+                   and any(counts[other].get(label, 0) > 0
+                           for other in names if other != name)]
+        if not missing:
+            return
+        part, label = missing[0]
+        donors = [name for name in names if name != part
+                  and counts[name].get(label, 0) >= 2]
+        if not donors:
+            # Единственный объект тоже переносим — лучше, чем пустая часть.
+            donors = [name for name in names if name != part
+                      and counts[name].get(label, 0) >= 1]
+        if not donors:
+            return
+        donor = max(donors, key=lambda name: counts[name].get(label, 0))
+
+        x_donor, y_donor = parts[donor]
+        moving_index = y_donor[y_donor.astype(str) == label].index[0]
+        x_dest, y_dest = parts[part]
+        # Обмен: возвращаем в донора объект класса, которого в нужной
+        # выборке с избытком, чтобы размеры выборок не менялись.
+        back_index = None
+        for candidate, count in counts[part].items():
+            if count < 2:
+                continue
+            candidates = y_dest[y_dest.astype(str) == str(candidate)].index
+            if len(candidates):
+                back_index = candidates[0]
+                break
+
+        parts[donor] = (x_donor.drop(index=moving_index),
+                        y_donor.drop(index=moving_index))
+        parts[part] = (pd.concat([x_dest, x_donor.loc[[moving_index]]]),
+                       pd.concat([y_dest, y_donor.loc[[moving_index]]]))
+        if back_index is not None:
+            x_dest, y_dest = parts[part]
+            parts[part] = (x_dest.drop(index=back_index),
+                           y_dest.drop(index=back_index))
+            x_donor, y_donor = parts[donor]
+            parts[donor] = (pd.concat([x_donor, x_dest.loc[[back_index]]]),
+                            pd.concat([y_donor, y_dest.loc[[back_index]]]))
+
+
 def split_parts(df: pd.DataFrame, target: str, factors: list[str],
                 train_share: float, val_share: float,
-                seed: int) -> dict[str, tuple[pd.DataFrame, pd.Series]]:
-    """Делит данные на train/val/test так же, как это делает обучение модели."""
-    y_all = pd.to_numeric(df[target], errors="coerce")
+                seed: int, task: str = "Регрессия") -> dict[str, tuple[pd.DataFrame, pd.Series]]:
+    """Делит данные на train/val/test так же, как это делает обучение модели.
+
+    В регрессии валидационная выборка не используется — всегда train/test.
+    В классификации каждый класс обязан присутствовать в каждой выборке.
+    """
+    if task == "Классификация":
+        y_all = df[target].astype("string")
+    else:
+        y_all = pd.to_numeric(df[target], errors="coerce")
+        val_share = 0.0
     data = df[factors]
     mask = y_all.notna()
     data, y_all = data[mask], y_all[mask]
 
+    classification = task == "Классификация"
+    if classification:
+        counts = y_all.astype(str).value_counts()
+        # Валидация создаётся только при достаточном остатке после train.
+        has_val = val_share > 0 and len(y_all) * (1 - train_share) > 10
+        need = 3 if has_val else 2
+        short = counts[counts < need]
+        if len(short):
+            label = str(short.idxmin())
+            amount = int(short.min())
+            parts_text = "train/val/test" if need == 3 else "train/test"
+            raise ValueError(
+                f"Класс «{label}» встречается {amount} раз(а), а для деления "
+                f"на {parts_text} нужно минимум {need} объекта(ов) каждого "
+                "класса. Объедините редкие классы или уменьшите долю "
+                "валидации.")
+
+    stratify = None
+    if classification:
+        counts = y_all.astype(str).value_counts()
+        if len(counts) > 1 and int(counts.min()) >= 2:
+            stratify = y_all
     X_train, X_rest, y_train, y_rest = train_test_split(
         data, y_all, train_size=train_share, random_state=seed,
+        stratify=stratify,
     )
     parts = {"train": (X_train, y_train)}
     if val_share > 0 and len(X_rest) > 10:
         rel = max(0.05, min(0.95, val_share / (1 - train_share)))
+        stratify_rest = None
+        if stratify is not None:
+            counts = y_rest.astype(str).value_counts()
+            if len(counts) > 1 and int(counts.min()) >= 2:
+                stratify_rest = y_rest
         X_val, X_test, y_val, y_test = train_test_split(
             X_rest, y_rest, train_size=rel, random_state=seed,
+            stratify=stratify_rest,
         )
         parts["val"] = (X_val, y_val)
         parts["test"] = (X_test, y_test)
     else:
         parts["test"] = (X_rest, y_rest)
+    if classification:
+        _ensure_class_coverage(parts)
     return parts
 
 
 def compare_candidates(df: pd.DataFrame, target: str, factors: list[str],
                        candidates: list[dict], folds: int = 5,
-                       strategy: str = "k-fold") -> list[dict]:
+                       strategy: str = "k-fold",
+                       task: str = "Регрессия",
+                       balanced: bool = False) -> list[dict]:
     """Сравнение кандидатов на train+val — тест в оценке не участвует.
 
     strategy="k-fold" — k-кратная кросс-валидация на train+val;
@@ -911,8 +1500,40 @@ def compare_candidates(df: pd.DataFrame, target: str, factors: list[str],
         train_share = float(candidate.get("train_share", 0.7))
         val_share = float(candidate.get("val_share", 0.15))
 
-        parts = split_parts(df, target, factors, train_share, val_share, seed)
+        classification = task == "Классификация"
+        metric_names = (("Accuracy", "Precision", "Recall", "F1")
+                        if classification else ("MAE", "MSE", "R²"))
+        if classification:
+            labels = sorted(df[target].dropna().astype(str).unique())
+            binary = len(labels) <= 2
+            label_codes = {label: i for i, label in enumerate(labels)}
+
+        def prepare(labels_series):
+            if not classification:
+                return labels_series.to_numpy(dtype=float)
+            series = labels_series.astype(str)
+            # Кодируем метки в индексы, чтобы бинарная положительная = 1.
+            codes = [label_codes.get(v, -1) for v in series]
+            return np.asarray(codes, dtype=int)
+
+        def fit_target(labels_series) -> pd.Series:
+            """Целевые значения для обучения: числа для регрессии, коды классов."""
+            if not classification:
+                return pd.to_numeric(labels_series, errors="coerce")
+            series = labels_series.astype(str)
+            return pd.Series([label_codes.get(v, -1) for v in series],
+                             index=labels_series.index, dtype=int)
+
+        def score(y_true, y_pred):
+            if classification:
+                return _class_metrics(np.asarray(y_true), np.asarray(y_pred),
+                                      labels, binary)
+            return _metrics(np.asarray(y_true, dtype=float), y_pred)
+
+        parts = split_parts(df, target, factors, train_share, val_share, seed, task=task)
         categorical = [c for c in factors if detect_kind(df[c]) != "Числовой"]
+        if classification and algo not in CLASSIFICATION_ALGOS:
+            algo = CLASSIFICATION_ALGOS[0]
 
         if strategy == "hold-out":
             if "val" not in parts:
@@ -920,41 +1541,71 @@ def compare_candidates(df: pd.DataFrame, target: str, factors: list[str],
             x_train, y_train = parts["train"]
             x_val, y_val = parts["val"]
             model, _keep, matrices = _fit_pipeline(
-                {"train": x_train, "val": x_val}, y_train, factors, categorical,
-                encoder, scaler_name, algo, tree_params,
+                {"train": x_train, "val": x_val}, fit_target(y_train), factors,
+                categorical, encoder, scaler_name, algo, tree_params,
+                balanced=balanced,
             )
             pred = model.predict(matrices["val"])
-            row = _metrics(y_val.to_numpy(dtype=float), pred)
+            row = score(prepare(y_val), pred)
             summary = {metric: (float(row[metric]), 0.0)
-                       for metric in ("MAE", "MSE", "R²")}
+                       for metric in metric_names}
             rows = [row]
             n_cv = int(len(x_val))
             used_folds = 1
         else:
             frames = [parts["train"][0]]
-            labels = [parts["train"][1]]
+            targets = [parts["train"][1]]
             if "val" in parts:
                 frames.append(parts["val"][0])
-                labels.append(parts["val"][1])
+                targets.append(parts["val"][1])
             data = pd.concat(frames)
-            y_all = pd.concat(labels)
+            y_all = pd.concat(targets)
             if len(data) < folds * 2:
                 raise ValueError(f"«{algo}»: для {folds} фолдов нужно минимум "
                                  f"{folds * 2} объектов, доступно {len(data)}.")
 
-            splitter = KFold(n_splits=folds, shuffle=True, random_state=seed)
+            if classification:
+                strat = y_all.astype(str)
+                counts = strat.value_counts()
+                if int(counts.min()) < folds:
+                    short = counts[counts < folds]
+                    label = str(short.idxmin())
+                    amount = int(short.min())
+                    raise ValueError(
+                        f"«{algo}»: класс «{label}» встречается {amount} раз(а), "
+                        f"а для {folds} стратифицированных фолдов нужно "
+                        f"минимум {folds}. Уменьшите число фолдов или "
+                        "объедините редкие классы.")
+                splitter = StratifiedKFold(n_splits=folds, shuffle=True,
+                                           random_state=seed)
+                splits = splitter.split(data, strat)
+            else:
+                splitter = KFold(n_splits=folds, shuffle=True, random_state=seed)
+                splits = splitter.split(data)
             rows = []
-            for train_idx, test_idx in splitter.split(data):
+            for train_idx, test_idx in splits:
+                fold_parts = {"train": (data.iloc[train_idx], y_all.iloc[train_idx]),
+                              "test": (data.iloc[test_idx], y_all.iloc[test_idx])}
+                if classification:
+                    coverage = class_coverage(fold_parts)
+                    if coverage["missing"]:
+                        item = coverage["missing"][0]
+                        raise ValueError(
+                            f"«{algo}»: в фолде отсутствует класс "
+                            f"«{item['class']}» ({item['part']}). Уменьшите "
+                            "число фолдов или объедините редкие классы.")
                 model, _keep, matrices = _fit_pipeline(
-                    {"train": data.iloc[train_idx], "test": data.iloc[test_idx]},
-                    y_all.iloc[train_idx], factors, categorical, encoder, scaler_name,
-                    algo, tree_params,
+                    {"train": fold_parts["train"][0],
+                     "test": fold_parts["test"][0]},
+                    fit_target(y_all.iloc[train_idx]), factors, categorical,
+                    encoder, scaler_name, algo, tree_params,
+                    balanced=balanced,
                 )
                 pred = model.predict(matrices["test"])
-                rows.append(_metrics(y_all.iloc[test_idx].to_numpy(dtype=float), pred))
+                rows.append(score(prepare(y_all.iloc[test_idx]), pred))
 
             summary = {}
-            for metric in ("MAE", "MSE", "R²"):
+            for metric in metric_names:
                 values = np.array([row[metric] for row in rows], dtype=float)
                 summary[metric] = (float(values.mean()), float(values.std(ddof=1)))
             n_cv = int(len(data))
@@ -965,44 +1616,107 @@ def compare_candidates(df: pd.DataFrame, target: str, factors: list[str],
             "tree": tree_params, "strategy": strategy,
             "seed": seed, "train_share": train_share, "val_share": val_share,
             "folds": used_folds, "n_cv": n_cv, "metrics": summary,
-            "per_fold": rows,
+            "per_fold": rows, "balanced": bool(balanced and classification),
         })
     return results
 
 
 def train_model(df: pd.DataFrame, target: str, factors: list[str], algo: str, scaler_name: str,
                 encoder: str, train_share: float, val_share: float,
-                seed: int, tree_params: dict | None = None) -> dict:
-    """Обучение регрессии: сплит, кодирование, масштабирование, вклады, метрики."""
+                seed: int, tree_params: dict | None = None,
+                task: str = "Регрессия", threshold: float | None = None,
+                balanced: bool = False) -> dict:
+    """Обучение модели: сплит, кодирование, масштабирование, вклады, метрики."""
     if not factors:
         raise ValueError("Не выбрано ни одного фактора.")
     if not 0 < train_share < 1:
         raise ValueError("Доля train должна быть между 0 и 1.")
+    classification = task == "Классификация"
 
     categorical = [c for c in factors if detect_kind(df[c]) != "Числовой"]
 
-    parts = split_parts(df, target, factors, train_share, val_share, seed)
+    parts = split_parts(df, target, factors, train_share, val_share, seed, task=task)
     X_train, y_train = parts["train"]
     X_test, y_test = parts["test"]
     X_val, y_val = parts.get("val", (None, None))
 
+    labels: list[str] = []
+    binary = True
+    balance = {}
+    if classification:
+        # Словарь классов берём по всему столбцу цели, а не только по train:
+        # редкий класс может целиком попасть в val/test и уронить LabelEncoder.
+        labels = sorted(df[target].dropna().astype(str).unique())
+        codes = {label: i for i, label in enumerate(labels)}
+        if len(codes) < 2:
+            raise ValueError(
+                f"В целевой переменной «{target}» найден только один класс — "
+                "для классификации нужно хотя бы два.")
+        y_train = pd.Series(y_train.astype(str).map(codes), index=y_train.index)
+        if y_val is not None:
+            y_val = pd.Series(y_val.astype(str).map(codes), index=y_val.index)
+        y_test = pd.Series(y_test.astype(str).map(codes), index=y_test.index)
+        if y_train.isna().any():
+            raise ValueError(
+                "В обучающей выборке оказался класс, отсутствующий в целевой "
+                "переменной: проверьте пропуски в цели.")
+        binary = len(labels) <= 2
+        balance = class_balance(df[target])
+
     frames = {"train": X_train, "test": X_test}
     if X_val is not None:
         frames["val"] = X_val
+    if classification and algo not in CLASSIFICATION_ALGOS:
+        algo = CLASSIFICATION_ALGOS[0]
     model, keep, matrices = _fit_pipeline(frames, y_train, factors, categorical, encoder,
-                                          scaler_name, algo, tree_params)
+                                          scaler_name, algo, tree_params,
+                                          balanced=balanced and classification)
 
-    y_np = {"train": y_train.to_numpy(dtype=float),
-            "test": y_test.to_numpy(dtype=float)}
+    y_np = {"train": np.asarray(y_train)}
+    y_np["test"] = np.asarray(y_test)
     if y_val is not None:
-        y_np["val"] = y_val.to_numpy(dtype=float)
+        y_np["val"] = np.asarray(y_val)
 
-    metrics = {part: _metrics(y_true, model.predict(matrices[part]))
-               for part, y_true in y_np.items()}
+    probabilities = {}
+    thresholds: list[float] = [0.5]
+    used_threshold = 0.5
+    threshold_source = "test"
+    if classification:
+        for part in y_np:
+            proba = class_probabilities(model, matrices[part])
+            probabilities[part] = proba
+        # Порог подбираем по вероятностям валидации, если она есть.
+        tune_proba = probabilities.get("val")
+        if tune_proba is not None and len(tune_proba):
+            threshold_source = "val"
+        else:
+            tune_proba = probabilities.get("test")
+        thresholds = build_thresholds(tune_proba, binary=binary)
+        if threshold is not None:
+            used_threshold = float(threshold)
+        if used_threshold not in thresholds:
+            thresholds = sorted({*thresholds, used_threshold})
+        metrics = {}
+        for part, y_true in y_np.items():
+            proba = probabilities[part]
+            if proba is not None:
+                pred = class_predictions(proba, used_threshold, binary)
+            else:
+                pred = model.predict(matrices[part])
+            metrics[part] = _class_metrics(y_true, pred, labels, binary)
+    else:
+        y_np = {k: np.asarray(v, dtype=float) for k, v in y_np.items()}
+        metrics = {part: _metrics(y_true, model.predict(matrices[part]))
+                   for part, y_true in y_np.items()}
 
     is_tree = hasattr(model, "feature_importances_")
-    values = (np.asarray(model.feature_importances_, dtype=float) if is_tree
-              else np.ravel(np.asarray(model.coef_, dtype=float)))
+    if is_tree:
+        values = np.asarray(model.feature_importances_, dtype=float)
+    elif classification:
+        coef = np.asarray(model.coef_, dtype=float)
+        values = (coef if coef.ndim == 1 else np.abs(coef).max(axis=0))
+    else:
+        values = np.ravel(np.asarray(model.coef_, dtype=float))
     coefs = pd.DataFrame({"Фактор": keep, "Коэффициент": values})
     total = coefs["Коэффициент"].abs().sum() or 1.0
     coefs["Вклад, %"] = (coefs["Коэффициент"].abs() / total * 100).round(2)
@@ -1010,21 +1724,69 @@ def train_model(df: pd.DataFrame, target: str, factors: list[str], algo: str, sc
     coefs["Ранг"] = np.arange(1, len(coefs) + 1)
     coefs = coefs.reset_index(drop=True)
 
-    test_pred = model.predict(matrices["test"])
-    ci = bootstrap_ci(y_np["test"], test_pred, seed=seed)
+    if classification:
+        test_proba = probabilities.get("test")
+        if test_proba is not None:
+            test_pred = class_predictions(test_proba, used_threshold, binary)
+        else:
+            test_pred = model.predict(matrices["test"])
+        ci = bootstrap_ci_class(y_np["test"], test_pred, labels, binary, seed=seed)
+    else:
+        test_pred = model.predict(matrices["test"])
+        ci = bootstrap_ci(y_np["test"], test_pred, seed=seed)
+
+    test_rows: list[dict] = []
+    val_rows: list[dict] = []
+    confusion = None
+    if classification:
+        test_proba = probabilities.get("test")
+        val_proba = probabilities.get("val")
+        if test_proba is not None:
+            test_rows = class_rows(y_np["test"], test_proba, labels, binary,
+                                   used_threshold)
+        else:
+            test_rows = [{"y_true": labels[int(t)] if labels else str(t),
+                          "y_true_code": int(t), "probability": None,
+                          "proba": None, "predicted": str(test_pred[i])}
+                         for i, t in enumerate(y_np["test"])]
+        if val_proba is not None and "val" in y_np:
+            val_rows = class_rows(y_np["val"], val_proba, labels, binary,
+                                  used_threshold)
+        try:
+            known = test_pred[test_pred >= 0]
+            matrix = confusion_matrix(y_np["test"][test_pred >= 0], known,
+                                      labels=list(range(len(labels))) if labels else None)
+            confusion = matrix.tolist()
+        except ValueError:
+            confusion = None
 
     return {
         "algo": algo,
+        "task": task,
         "is_tree": is_tree,
         "tree": tree_params,
         "scaler": scaler_name,
         "encoder": encoder,
-        "intercept": 0.0 if is_tree else float(model.intercept_),
+        "intercept": 0.0 if (is_tree or classification) else float(model.intercept_),
+        "classes": (list(labels) if classification else []),
+        "class_mode": (class_mode(df[target]) if classification else ""),
+        "binary": binary,
+        "imbalanced": bool(balance.get("imbalanced")) if classification else False,
+        "balance": balance,
+        "balanced": bool(balanced and classification),
+        "threshold": used_threshold,
+        "thresholds": thresholds,
+        "threshold_source": threshold_source,
+        "predictions": test_rows,
+        "val_predictions": val_rows,
+        "confusion": confusion,
         "n_factors": len(keep),
         "n_source": len(factors),
         "split": (int(len(matrices["train"])),
                   0 if X_val is None else int(len(matrices["val"])),
                   int(len(matrices["test"]))),
+        "class_coverage": (class_coverage(parts)
+                           if classification else None),
         "coefs": coefs,
         "metrics": metrics,
         "ci": ci,

@@ -17,6 +17,7 @@ class AppState:
     target: str = ""
     description: str = ""
     task_name: str = ""
+    task_type: str = "Регрессия"
     factors: list[str] = field(default_factory=list)
 
     @property
@@ -32,4 +33,5 @@ class AppState:
         self.task_id = None
         self.target = ""
         self.description = ""
+        self.task_type = "Регрессия"
         self.factors = []
