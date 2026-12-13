@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pandas as pd
 import numpy as np
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QBrush, QColor, QFont, QFontMetrics
 from PyQt5.QtWidgets import (QAbstractItemView, QComboBox, QHeaderView,
                              QLabel, QMessageBox,
@@ -205,24 +205,33 @@ class WorkPage(QWidget):
         for card in (self.box_model_params, self.box_cv_params,
                      self.box_split_preview):
             card.setObjectName("card")
+            # Карточки формы держат высоту по контенту и не оставляют
+            # пустоты под собой: остаток высоты забирает таблица весов.
             card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         # Параметры шире предпросмотра: слева форма, справа компактная таблица.
-        self.modelParamsRow.setStretch(0, 3)
-        self.modelParamsRow.setStretch(1, 2)
+        self.modelParamsRow.setStretch(0, 4)
+        self.modelParamsRow.setStretch(1, 1)
+        # Ряд кнопок обучения: три равные доли без фиксированной ширины.
+        for index in range(self.modelButtons.count()):
+            self.modelButtons.setStretch(index, 1)
         self.box_metrics.setObjectName("card")
         self.box_metrics.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         self.tbl_metrics.setMinimumHeight(0)
         self.tbl_metrics.setMaximumHeight(16777215)
         self.box_compare.setObjectName("card")
         self.box_compare.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
-        self.tbl_confusion.setMinimumHeight(140)
-        self.tbl_confusion.setMaximumHeight(320)
-        self.tbl_confusion.setSizePolicy(QSizePolicy.Preferred,
-                                         QSizePolicy.Preferred)
-        self.tbl_predictions.setMinimumHeight(140)
-        self.tbl_predictions.setMaximumHeight(320)
+        # Матрица ошибок и предсказания занимают всю карточку: высоту задаёт
+        # сплиттер, а не фиксированный максимум.
+        self.tbl_confusion.setMinimumHeight(160)
+        self.tbl_confusion.setMaximumHeight(16777215)
+        self.tbl_confusion.setSizePolicy(QSizePolicy.Expanding,
+                                         QSizePolicy.Expanding)
+        self.tbl_predictions.setMinimumHeight(160)
+        self.tbl_predictions.setMaximumHeight(16777215)
         self.tbl_predictions.setSizePolicy(QSizePolicy.Expanding,
-                                           QSizePolicy.Preferred)
+                                           QSizePolicy.Expanding)
+        self.tbl_predictions.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.tbl_predictions.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         # Заголовок матрицы и выбор класса — компактно, без растягивания.
         for label in (self.lbl_confusion, self.lbl_confusion_class):
             label.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
@@ -230,7 +239,7 @@ class WorkPage(QWidget):
         self.cmb_confusion_class.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         for card in (self.box_confusion, self.box_predictions):
             card.setObjectName("card")
-            card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+            card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         # Матрица ошибок уже, предсказания шире: таблица предсказаний
         # содержит больше колонок.
         self.metricsDetails.setStretch(0, 2)
@@ -292,9 +301,16 @@ class WorkPage(QWidget):
         self.edaLeft.setMaximumWidth(620)
         self.edaMainLayout.setStretch(2, 1)
         self.factorsSplitter.setSizes([900, 520])
+        # Модель: слева кнопки и веса, справа график коэффициентов.
+        self.modelSplitter.setStretchFactor(0, 3)
+        self.modelSplitter.setStretchFactor(1, 4)
         self.modelSplitter.setSizes([560, 720])
         self.cvSplitter.setSizes([220, 520])
         self.interpSplitter.setSizes([640, 620])
+        # Дисбаланс: текст выводов ~30%, график ~70%.
+        self.edaBalanceSplitter.setStretchFactor(0, 3)
+        self.edaBalanceSplitter.setStretchFactor(1, 7)
+        self.edaBalanceSplitter.setSizes([360, 840])
 
         self.datasetLayout.setStretch(2, 3)
         self.datasetLayout.setStretch(4, 2)
@@ -302,21 +318,26 @@ class WorkPage(QWidget):
         self.evalSplitter.setStretchFactor(0, 1)
         self.evalSplitter.setStretchFactor(1, 1)
         self.evalSplitter.setSizes([620, 620])
-        # Растягивается только нижний сплиттер: карточки сверху держат высоту.
-        self.evalLayout.setStretch(3, 1)
+        # Верхние карточки держат высоту по контенту, остаток делят
+        # блок матрицы/предсказаний и нижний сплиттер с графиком.
+        self.evalLayout.setStretch(2, 3)
+        self.evalLayout.setStretch(3, 4)
 
         for key, label, _needs_target in ANALYSIS_CHARTS:
             self.cmb_chart.addItem(label, key)
 
         self._eda_balance_gallery = self._attach_gallery(
             self.edaBalanceGalleryHost)
+        self.box_balance_summary.setObjectName("card")
+        self.lbl_balance_heading.setObjectName("h2")
         self.lbl_eda_balance_summary.setObjectName("hint")
         self.lbl_eda_balance_summary.setWordWrap(True)
+        self.lbl_eda_balance_summary.setAlignment(
+            Qt.AlignLeft | Qt.AlignTop)
         self.lbl_eda_balance_summary.setTextInteractionFlags(
             Qt.TextSelectableByMouse)
-        self.lbl_eda_balance_summary.setSizePolicy(QSizePolicy.Ignored,
+        self.lbl_eda_balance_summary.setSizePolicy(QSizePolicy.Preferred,
                                                    QSizePolicy.Preferred)
-        self.lbl_eda_balance_target.setObjectName("pill")
         self.edaStack.setCurrentWidget(self.page_eda_main)
 
         self._prepare_interface()
@@ -408,12 +429,47 @@ class WorkPage(QWidget):
             if width != getattr(self, "_factors_width", None):
                 self._factors_width = width
                 self._fit_name_column()
+        self._schedule_chart_refit()
         if not getattr(self, "_cv_results", None):
             return
         width = self.tbl_candidates.viewport().width()
         if width != self._cv_width:
             self._cv_width = width
             _balance_columns(self.tbl_candidates)
+
+    def _schedule_chart_refit(self) -> None:
+        """Перерисовать графики под новый размер контейнера (с задержкой)."""
+        timer = getattr(self, "_refit_timer", None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(280)
+            timer.timeout.connect(self._refit_charts)
+            self._refit_timer = timer
+        timer.start()
+
+    def _refit_charts(self) -> None:
+        """Пересобирает PNG одиночных графиков с пропорциями их контейнеров."""
+        result = getattr(self, "_coef_result", None)
+        if result:
+            is_tree = bool(result.get("is_tree"))
+            gallery = self.model_gallery
+            gallery.show_single(
+                plots.coef_bar(result["coefs"],
+                               "Важность признаков" if is_tree
+                               else "Коэффициенты модели",
+                               gallery.fit_inches()),
+                "Важность признаков" if is_tree
+                else "Коэффициенты модели")
+        target = getattr(self, "_balance_target", None)
+        df = self.state.df
+        if target and df is not None and target in df.columns:
+            gallery = self._eda_balance_gallery
+            try:
+                data = plots.class_balance(df, target, gallery.fit_inches())
+            except Exception:
+                return
+            gallery.show_single(data)
 
     def _prepare_interface(self) -> None:
         self.cmb_eval_metric.addItems(CLASS_BINARY_METRICS)
@@ -1063,7 +1119,8 @@ class WorkPage(QWidget):
 
         self.lbl_eda_balance_target.setText(f"Цель: {target}")
         try:
-            data = plots.class_balance(df, target)
+            data = plots.class_balance(df, target,
+                                       self._eda_balance_gallery.fit_inches())
         except Exception as exc:
             self._eda_balance_gallery.show_message(str(exc))
             self.lbl_eda_balance_summary.setText("")
@@ -1100,6 +1157,8 @@ class WorkPage(QWidget):
         self.lbl_eda_balance_summary.setText(text)
         self.lbl_eda_balance_summary.setStyleSheet(
             "color: #b45309;" if imbalanced else "color: #2f6f4e;")
+        # Пропорции графика пересчитываются, когда сплиттер меняет размер.
+        self._balance_target = target
 
     def _refresh_lists(self) -> None:
         df = self.state.df
@@ -1394,6 +1453,7 @@ class WorkPage(QWidget):
             self.edaStack.setCurrentWidget(self.page_eda_main)
             self.lbl_eda_balance_summary.setText("")
             self.lbl_eda_balance_target.setText("Цель: —")
+            self._balance_target = None
 
     def _sync_confusion_class_visibility(self) -> None:
         """Селектор класса матрицы ошибок виден только для многокласса."""
@@ -2201,6 +2261,8 @@ class WorkPage(QWidget):
             return
 
         self._model_result = result
+        # Пропорции графика зависят от размера контейнера.
+        self._coef_result = result
         if getattr(state, "task_type", "") == "Классификация":
             self._eval_locked = False
             self.btn_eval_test.setVisible(True)
@@ -2442,9 +2504,7 @@ class WorkPage(QWidget):
         self.cv_gallery.show_single(
             plots.metrics_bar(names, values, intervals,
                               "Кандидаты (train+val)",
-                              figsize=(max(3.4, 3.4 * min(2, len(metric_list))),
-                                       max(3.4, 0.30 * len(results)
-                                           * ((len(metric_list) + 1) // 2) + 1.2)),
+                              figsize=self.cv_gallery.fit_inches(),
                               metrics=metric_list),
             "Сравнение кандидатов на train+val")
 
@@ -2656,9 +2716,17 @@ class WorkPage(QWidget):
         for widget in (self.lbl_confusion, self.tbl_confusion,
                        self.lbl_predictions, self.tbl_predictions):
             widget.setVisible(visible)
-        # Пустые карточки не должны висеть: скрываем вместе с содержимым.
+        # Карточки матрицы и предсказаний скрываются вместе с обёрткой:
+        # иначе строка лэйаута оставляет пустоту на пол-экрана.
+        self.metricsDetailsBox.setVisible(visible)
         self.box_confusion.setVisible(visible)
         self.box_predictions.setVisible(visible)
+        # Пустое состояние: карточки сверху, остаток отдаём нижнему блоку.
+        self.evalLayout.setStretch(2, 3 if visible else 0)
+        self.evalLayout.setStretch(3, 4 if visible else 1)
+        self.metricsDetailsBox.setSizePolicy(
+            QSizePolicy.Preferred,
+            QSizePolicy.Expanding if visible else QSizePolicy.Ignored)
         if not visible:
             self.lbl_confusion_class.setVisible(False)
             self.cmb_confusion_class.setVisible(False)
@@ -2738,7 +2806,8 @@ class WorkPage(QWidget):
             return
         self.eval_gallery.show_single(
             plots.metrics_bar(names, values, intervals,
-                              metrics=tuple(metrics)),
+                              metrics=tuple(metrics),
+                              figsize=self.eval_gallery.fit_inches()),
             "Метрики сохранённых моделей на тесте")
 
     def _show_eval_classification(self, source: dict) -> None:
@@ -2880,6 +2949,10 @@ class WorkPage(QWidget):
             self._reset_table(widget)
             label.setVisible(False)
         self._set_classification_blocks_visible(False)
+        # Вместо пустого белого блока — явная подсказка в галерее.
+        self.eval_gallery.show_message(
+            "Проверьте модель на тесте, чтобы увидеть матрицу ошибок "
+            "и предсказания.")
 
     def _fit_metrics_table(self, table: QTableWidget) -> None:
         """Компактная таблица метрик: высота по содержимому, ширина по карточке."""
@@ -2935,9 +3008,13 @@ class WorkPage(QWidget):
         _set_headers(table, headers)
         table.setRowCount(len(body))
         for r, row in enumerate(body):
-            table.setItem(r, 0, QTableWidgetItem(rows_labels[r]))
+            label = QTableWidgetItem(rows_labels[r])
+            label.setTextAlignment(Qt.AlignCenter)
+            table.setItem(r, 0, label)
             for c, value in enumerate(row, start=1):
-                table.setItem(r, c, QTableWidgetItem(str(int(value))))
+                cell = QTableWidgetItem(str(int(value)))
+                cell.setTextAlignment(Qt.AlignCenter)
+                table.setItem(r, c, cell)
         table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._size_confusion(table)
@@ -2955,17 +3032,17 @@ class WorkPage(QWidget):
 
     @staticmethod
     def _size_confusion(table: QTableWidget) -> None:
-        """Размер матрицы по содержимому — без накопления ширины.
+        """Крупная матрица на всю карточку, числа по центру.
 
-        Ширины колонок считаются по тексту ячеек и заголовков через метрики
-        шрифта, а не по текущим columnWidth: иначе колонка-«растяжка»
-        добавляла бы пиксели при каждом пересчёте.
+        Минимальная ширина секции считается по тексту ячеек и заголовков
+        через метрики шрифта, чтобы «Истина \\ Предсказание» не давило на
+        числа; сама таблица тянется по Expanding-политике.
         """
         header = table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.Fixed)
+        header.setSectionResizeMode(QHeaderView.Stretch)
         metrics = table.fontMetrics()
-        pad = 28
-        widths = []
+        pad = 44
+        widest = 0
         for c in range(table.columnCount()):
             texts = []
             item = table.horizontalHeaderItem(c)
@@ -2978,14 +3055,14 @@ class WorkPage(QWidget):
             text_w = max((max((metrics.horizontalAdvance(line)
                                for line in str(t).split("\n")), default=0)
                           for t in texts), default=0)
-            widths.append(max(text_w + pad, 96))
-            table.setColumnWidth(c, widths[-1])
-        frame = 2 * table.frameWidth() + 2
-        table.setFixedWidth(sum(widths) + frame)
-        row_h = table.verticalHeader().defaultSectionSize() or 30
-        height = (header.height() or 26) + row_h * max(1, table.rowCount()) + 8
-        table.setFixedHeight(height)
-        table.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            widest = max(widest, text_w)
+        header.setMinimumSectionSize(max(widest + pad, 120))
+        table.verticalHeader().setDefaultSectionSize(46)
+        table.setMinimumWidth(0)
+        table.setMaximumWidth(16777215)
+        table.setMinimumHeight(240)
+        table.setMaximumHeight(16777215)
+        table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
     def _fill_predictions(self, record: dict, classes: list[str],
                           binary: bool) -> None:
@@ -3228,7 +3305,8 @@ class WorkPage(QWidget):
         self.model_gallery.show_single(
             plots.coef_bar(result["coefs"],
                            "Важность признаков" if is_tree
-                           else "Коэффициенты модели"),
+                           else "Коэффициенты модели",
+                           self.model_gallery.fit_inches()),
             "Важность признаков" if is_tree else "Коэффициенты модели")
 
     def _render(self, key: str, col: str, target: str) -> tuple[bytes, str]:

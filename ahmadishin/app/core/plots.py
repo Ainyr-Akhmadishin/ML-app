@@ -28,7 +28,8 @@ LEAK_KEYWORDS = ("value_price_usd", "sale_price_usd", "child_min_price",
 def _png(fig) -> bytes:
     fig.tight_layout()
     buffer = BytesIO()
-    fig.savefig(buffer, format="png", dpi=140, facecolor="white", bbox_inches="tight")
+    fig.savefig(buffer, format="png", dpi=140, facecolor="white",
+                bbox_inches="tight", pad_inches=0.06)
     plt.close(fig)
     return buffer.getvalue()
 
@@ -130,7 +131,8 @@ def count(df: pd.DataFrame, col: str) -> bytes:
     return _png(fig)
 
 
-def class_balance(df: pd.DataFrame, target: str) -> bytes:
+def class_balance(df: pd.DataFrame, target: str,
+                  figsize: tuple[float, float] | None = None) -> bytes:
     """Дисбаланс классов цели: все классы, число объектов и доля.
 
     В отличие от count() не обрезает до топ-20, иначе редкие классы
@@ -146,7 +148,7 @@ def class_balance(df: pd.DataFrame, target: str) -> bytes:
     shares = counts.to_numpy() / max(1, total) * 100.0
 
     height = max(3.6, 0.34 * len(counts) + 1.6)
-    fig, ax = plt.subplots(figsize=(8.2, height))
+    fig, ax = plt.subplots(figsize=figsize or (8.2, height))
     positions = np.arange(len(counts))
     majority = int(counts.max())
     minority = int(counts.min())
@@ -209,9 +211,11 @@ def group_means(df: pd.DataFrame, feature: str, target: str,
 
 
 def coef_bar(coefs: pd.DataFrame,
-             title: str = "Коэффициенты модели") -> bytes:
+             title: str = "Коэффициенты модели",
+             figsize: tuple[float, float] | None = None) -> bytes:
     data = coefs.head(20).iloc[::-1]
-    fig, ax = plt.subplots(figsize=(7, max(3.2, 0.32 * len(data) + 1.4)))
+    size = figsize or (7, max(3.2, 0.32 * len(data) + 1.4))
+    fig, ax = plt.subplots(figsize=size)
     colors = ["#c0392b" if v < 0 else "#6d28d9" for v in data["Коэффициент"]]
     ax.barh(data["Фактор"], data["Коэффициент"], color=colors)
     ax.axvline(0, color="#6b7a90", lw=0.8)

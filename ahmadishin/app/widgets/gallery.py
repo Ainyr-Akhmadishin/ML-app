@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PyQt5.QtCore import QRect, Qt
+from PyQt5.QtCore import QRect, QSize, Qt
 from PyQt5.QtGui import QColor, QPainter, QPixmap
 from PyQt5.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
                              QSlider, QVBoxLayout, QWidget)
@@ -13,9 +13,29 @@ class PlotView(QWidget):
         super().__init__(parent)
         self._pixmap: QPixmap | None = None
         self._message = ""
+        self._fill = False
+        self._pad = 10
         self.setMinimumSize(320, 240)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setAutoFillBackground(False)
+
+    def set_fill(self, fill: bool, pad: int = 2) -> None:
+        """Заполнение контейнера: картинка растягивается без полей.
+
+        Для одиночных графиков пропорции заранее подгоняются под контейнер
+        (см. PlotGallery.fit_inches), поэтому растяжение не искажает текст.
+        """
+        self._fill = bool(fill)
+        self._pad = max(0, int(pad)) if fill else 10
+        self.update()
+
+    def fill_size(self) -> QSize:
+        """Полезная площадь под картинку с учётом рамки и отступа."""
+        rect = self.rect().adjusted(1, 1, -1, -1)
+        inner = rect.adjusted(self._pad, self._pad,
+                              -self._pad, -self._pad)
+        return inner.size() if inner.width() > 0 and inner.height() > 0 \
+            else rect.size()
 
     def set_data(self, data: bytes | None) -> None:
         if not data:
@@ -59,7 +79,13 @@ class PlotView(QWidget):
                                  Qt.AlignCenter | Qt.TextWordWrap, self._message)
             return
 
-        target = rect.adjusted(10, 10, -10, -10)
+        target = rect.adjusted(self._pad, self._pad,
+                               -self._pad, -self._pad)
+        if target.width() <= 0 or target.height() <= 0:
+            target = rect
+        if self._fill:
+            painter.drawPixmap(target, self._pixmap)
+            return
         scaled = self._pixmap.scaled(target.size(), Qt.KeepAspectRatio,
                                      Qt.SmoothTransformation)
         x = target.x() + (target.width() - scaled.width()) // 2
@@ -89,10 +115,10 @@ class PlotGallery(QFrame):
         self.setObjectName("card")
         self._items: list[tuple[bytes, str]] = []
         self._index = 0
+        self._single = False
 
         box = QVBoxLayout(self)
-        box.setContentsMargins(12, 10, 12, 10)
-        box.setSpacing(8)
+        self._box = box
 
         self.caption = QLabel("")
         self.caption.setObjectName("hint")
@@ -137,16 +163,42 @@ class PlotGallery(QFrame):
 
         box.addWidget(self.controls)
         self.controls.setVisible(False)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self._apply_mode(False)
         self._update_view()
+
+    def _apply_mode(self, single: bool) -> None:
+        """Одиночный график занимает всю карточку, пакет — с полями и слайдером."""
+        self._single = bool(single)
+        if single:
+            self._box.setContentsMargins(6, 6, 6, 6)
+            self._box.setSpacing(0)
+        else:
+            self._box.setContentsMargins(12, 10, 12, 10)
+            self._box.setSpacing(8)
+        self.view.set_fill(single, 2 if single else 10)
+
+    def fit_inches(self, minimum: tuple[float, float] = (4.0, 3.0)) -> tuple[float, float]:
+        """Пропорции фигуры под фактический размер холста.
+
+        PNG рендерится в этих дюймах, поэтому при заполнении контейнера
+        картинка не искажается и не оставляет полей.
+        """
+        size = self.view.fill_size()
+        width = max(minimum[0], size.width() / 100.0)
+        height = max(minimum[1], size.height() / 100.0)
+        return round(width, 2), round(height, 2)
 
     def show_single(self, data: bytes, title: str = "") -> None:
         """Один график: без слайдера, кнопок и счётчика."""
+        self._apply_mode(True)
         self._items = [(data, title)] if data else []
         self._index = 0
         self._update_view()
 
     def show_batch(self, pairs: list[tuple[bytes, str]]) -> None:
         """Пакет графиков: включаются слайдер и счётчик."""
+        self._apply_mode(False)
         self._items = [(data, title) for data, title in pairs if data]
         self._index = 0
         self._update_view()
@@ -165,6 +217,7 @@ class PlotGallery(QFrame):
         self.controls.setVisible(False)
         self.caption.setText(text)
         self.caption.setVisible(False)
+        self._apply_mode(True)
         self.view.set_message(text)
 
     def show_prev(self) -> None:
