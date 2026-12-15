@@ -144,40 +144,49 @@
               <item>
                <layout class="QHBoxLayout" name="edaControls">
                 <property name="spacing"><number>8</number></property>
+                <property name="leftMargin"><number>0</number></property>
+                <property name="topMargin"><number>0</number></property>
+                <property name="rightMargin"><number>8</number></property>
+                <property name="bottomMargin"><number>0</number></property>
                 <item><widget class="QLabel" name="lbl_feature"><property name="text"><string>Признак</string></property></widget></item>
                 <item>
                  <widget class="QComboBox" name="cmb_feature">
-                  <property name="minimumSize"><size><width>180</width><height>0</height></size></property>
+                  <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                  <property name="minimumSize"><size><width>130</width><height>0</height></size></property>
                  </widget>
                 </item>
                 <item><widget class="QLabel" name="lbl_chart"><property name="text"><string>Тип графика</string></property></widget></item>
                 <item>
                  <widget class="QComboBox" name="cmb_chart">
-                  <property name="minimumSize"><size><width>200</width><height>0</height></size></property>
+                  <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                  <property name="minimumSize"><size><width>130</width><height>0</height></size></property>
                  </widget>
                 </item>
                 <item>
                  <spacer name="edaControlsSpacer">
                   <property name="orientation"><enum>Qt::Horizontal</enum></property>
-                  <property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property>
+                  <property name="sizeHint" stdset="0"><size><width>12</width><height>20</height></size></property>
                  </spacer>
                 </item>
                 <item>
                  <widget class="QPushButton" name="btn_eda_balance">
-                  <property name="minimumSize"><size><width>160</width><height>34</height></size></property>
+                  <property name="sizePolicy"><sizepolicy hsizetype="Preferred" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                  <property name="minimumSize"><size><width>0</width><height>34</height></size></property>
                   <property name="text"><string>Дисбаланс классов</string></property>
                   <property name="toolTip"><string>Открыть проверку дисбаланса классов целевой переменной</string></property>
                  </widget>
                 </item>
                 <item>
                  <widget class="QPushButton" name="btn_build_all">
-                  <property name="minimumSize"><size><width>130</width><height>34</height></size></property>
+                  <property name="sizePolicy"><sizepolicy hsizetype="Preferred" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                  <property name="minimumSize"><size><width>0</width><height>34</height></size></property>
                   <property name="text"><string>Все графики</string></property>
                  </widget>
                 </item>
                 <item>
                  <widget class="QPushButton" name="btn_build">
-                  <property name="minimumSize"><size><width>120</width><height>34</height></size></property>
+                  <property name="sizePolicy"><sizepolicy hsizetype="Preferred" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                  <property name="minimumSize"><size><width>0</width><height>34</height></size></property>
                   <property name="text"><string>Построить</string></property>
                  </widget>
                 </item>
@@ -262,26 +271,28 @@
                <item>
                 <layout class="QGridLayout" name="edaCleanControls">
                  <property name="horizontalSpacing"><number>12</number></property>
-                 <property name="verticalSpacing"><number>8</number></property>
+                 <property name="verticalSpacing"><number>10</number></property>
                  <item row="0" column="0"><widget class="QLabel" name="lbl_prep_threshold"><property name="text"><string>Порог |r|</string></property></widget></item>
                  <item row="0" column="1">
                   <widget class="QFrame" name="grp_drop_corr">
                    <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
-                   <property name="sizePolicy"><sizepolicy hsizetype="Preferred" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                   <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                   <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
                    <layout class="QHBoxLayout" name="grpDropCorrLayout">
-                    <property name="spacing"><number>0</number></property>
+                    <property name="spacing"><number>8</number></property>
                     <property name="leftMargin"><number>0</number></property>
                     <property name="topMargin"><number>0</number></property>
                     <property name="rightMargin"><number>0</number></property>
                     <property name="bottomMargin"><number>0</number></property>
                     <item>
                      <widget class="QComboBox" name="cmb_prep_threshold">
-                      <property name="minimumSize"><size><width>90</width><height>0</height></size></property>
+                      <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                      <property name="minimumSize"><size><width>80</width><height>0</height></size></property>
                      </widget>
                     </item>
                     <item>
                      <widget class="QPushButton" name="btn_drop_corr">
-                      <property name="minimumSize"><size><width>140</width><height>34</height></size></property>
+                      <property name="minimumSize"><size><width>0</width><height>34</height></size></property>
                       <property name="text"><string>Убрать дубли</string></property>
                       <property name="toolTip"><string>Удалить признаки, дублирующие другие по корреляции выше порога</string></property>
                      </widget>
@@ -293,21 +304,23 @@
                  <item row="1" column="1">
                   <widget class="QFrame" name="grp_drop_var">
                    <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
-                   <property name="sizePolicy"><sizepolicy hsizetype="Preferred" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                   <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                   <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
                    <layout class="QHBoxLayout" name="grpDropVarLayout">
-                    <property name="spacing"><number>0</number></property>
+                    <property name="spacing"><number>8</number></property>
                     <property name="leftMargin"><number>0</number></property>
                     <property name="topMargin"><number>0</number></property>
                     <property name="rightMargin"><number>0</number></property>
                     <property name="bottomMargin"><number>0</number></property>
                     <item>
                      <widget class="QComboBox" name="cmb_var_threshold">
-                      <property name="minimumSize"><size><width>90</width><height>0</height></size></property>
+                      <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                      <property name="minimumSize"><size><width>80</width><height>0</height></size></property>
                      </widget>
                     </item>
                     <item>
                      <widget class="QPushButton" name="btn_drop_var">
-                      <property name="minimumSize"><size><width>190</width><height>34</height></size></property>
+                      <property name="minimumSize"><size><width>0</width><height>34</height></size></property>
                       <property name="text"><string>Убрать постоянные</string></property>
                       <property name="toolTip"><string>Удалить признаки, у которых изменчивость ниже выбранного порога</string></property>
                      </widget>
@@ -319,33 +332,34 @@
                  <item row="2" column="1">
                   <widget class="QFrame" name="grp_drop_empty">
                    <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
-                   <property name="sizePolicy"><sizepolicy hsizetype="Preferred" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                   <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                   <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
                    <layout class="QHBoxLayout" name="grpDropEmptyLayout">
-                    <property name="spacing"><number>0</number></property>
+                    <property name="spacing"><number>8</number></property>
                     <property name="leftMargin"><number>0</number></property>
                     <property name="topMargin"><number>0</number></property>
                     <property name="rightMargin"><number>0</number></property>
                     <property name="bottomMargin"><number>0</number></property>
                     <item>
                      <widget class="QComboBox" name="cmb_empty_threshold">
-                      <property name="minimumSize"><size><width>90</width><height>0</height></size></property>
+                      <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                      <property name="minimumSize"><size><width>80</width><height>0</height></size></property>
                      </widget>
                     </item>
                     <item>
                      <widget class="QPushButton" name="btn_drop_empty">
-                      <property name="minimumSize"><size><width>170</width><height>34</height></size></property>
+                      <property name="minimumSize"><size><width>0</width><height>34</height></size></property>
                       <property name="text"><string>Убрать почти пустые</string></property>
-                      <property name="toolTip"><string>Удалить столбцы, где доля пропусков не ниже порога. Галочки в таблице качества ограничивают набор признаков</string></property>
+                      <property name="toolTip"><string>Удалить столбцы, где доля пропусков не ниже порога</string></property>
                      </widget>
                     </item>
                    </layout>
                   </widget>
                  </item>
-                 <item row="0" column="2" rowspan="3">
+                 <item row="3" column="0" colspan="2">
                   <widget class="QLabel" name="lbl_clean_hint">
                    <property name="text"><string>Галочки в таблице качества ограничивают набор признаков для очистки. Каждое действие можно отменить.</string></property>
                    <property name="wordWrap"><bool>true</bool></property>
-                   <property name="maximumSize"><size><width>320</width><height>16777215</height></size></property>
                    <property name="alignment"><set>Qt::AlignLeft|Qt::AlignTop</set></property>
                   </widget>
                  </item>
@@ -515,6 +529,7 @@
              <item><spacer name="factorsEncodingSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item>
              <item>
               <widget class="QCheckBox" name="chk_auto_factors">
+               <property name="visible"><bool>false</bool></property>
                <property name="text"><string>Авто</string></property>
                <property name="toolTip"><string>Отбирать факторы автоматически по связи с целью</string></property>
               </widget>
@@ -995,6 +1010,15 @@
                   <item><spacer name="confusionHeadSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>10</width><height>10</height></size></property></spacer></item>
                   <item><widget class="QLabel" name="lbl_confusion_class"><property name="text"><string>Класс:</string></property></widget></item>
                   <item><widget class="QComboBox" name="cmb_confusion_class"><property name="minimumSize"><size><width>140</width><height>0</height></size></property></widget></item>
+                 </layout>
+                </item>
+                <item>
+                 <layout class="QHBoxLayout" name="confusionMetricRow">
+                  <property name="spacing"><number>8</number></property>
+                  <item><widget class="QLabel" name="lbl_class_metric"><property name="text"><string>Метрика класса</string></property></widget></item>
+                  <item><widget class="QComboBox" name="cmb_class_metric"><property name="minimumSize"><size><width>140</width><height>0</height></size></property></widget></item>
+                  <item><spacer name="confusionMetricSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>10</width><height>10</height></size></property></spacer></item>
+                  <item><widget class="QLabel" name="lbl_class_metric_value"><property name="text"><string/></property></widget></item>
                  </layout>
                 </item>
                 <item><widget class="QTableWidget" name="tbl_confusion"><property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Expanding"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property></widget></item>

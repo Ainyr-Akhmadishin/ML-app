@@ -22,16 +22,18 @@ THRESHOLD_MAX_POINTS = 7
 MAX_CLASS_TARGET_VALUES = 20
 CLASS_RATE_METRICS = ("Accuracy", "Precision", "Recall", "F1",
                       "Precision (macro)", "Precision (weighted)",
-                      "Recall (macro)", "Recall (weighted)")
+                      "Recall (macro)", "Recall (weighted)",
+                      "F1 (macro)", "F1 (weighted)")
 CLASS_COUNT_METRICS = ("TP", "FP", "TN", "FN")
 CLASS_METRICS = CLASS_RATE_METRICS + CLASS_COUNT_METRICS
 # Набор для бинарной задачи: macro/weighted совпадают по смыслу с обычными.
 CLASS_BINARY_METRICS = ("Accuracy", "Precision", "Recall", "F1",
                         "TP", "FP", "TN", "FN")
-# Набор для многокласса: precision/recall в двух усреднениях.
+# Набор для многокласса: precision/recall/f1 в двух усреднениях.
 CLASS_MULTI_METRICS = ("Accuracy", "Precision (macro)", "Precision (weighted)",
-                       "Recall (macro)", "Recall (weighted)", "F1",
-                       "TP", "FP", "TN", "FN")
+                       "Recall (macro)", "Recall (weighted)",
+                       "F1 (macro)", "F1 (weighted)",
+                       "Coverage", "TP", "FP", "TN", "FN")
 LEAK_KEYWORDS = ("value_price_usd", "sale_price_usd", "child_min_price",
                  "child_max_price", "child_count")
 
@@ -988,6 +990,9 @@ def _class_metrics(y_true: np.ndarray, y_pred: np.ndarray,
             "Recall (macro)": float(recall),
             "Precision (weighted)": float(precision),
             "Recall (weighted)": float(recall),
+            # В бинаре macro/weighted и обычные F1 совпадают по определению.
+            "F1 (macro)": float(f1),
+            "F1 (weighted)": float(f1),
         }
     else:
         precision = precision_score(yt, yp, average="macro", zero_division=0)
@@ -995,6 +1000,7 @@ def _class_metrics(y_true: np.ndarray, y_pred: np.ndarray,
         f1 = f1_score(yt, yp, average="macro", zero_division=0)
         precision_w = precision_score(yt, yp, average="weighted", zero_division=0)
         recall_w = recall_score(yt, yp, average="weighted", zero_division=0)
+        f1_w = f1_score(yt, yp, average="weighted", zero_division=0)
         out = {
             "Precision": float(precision),
             "Recall": float(recall),
@@ -1003,6 +1009,8 @@ def _class_metrics(y_true: np.ndarray, y_pred: np.ndarray,
             "Recall (macro)": float(recall),
             "Precision (weighted)": float(precision_w),
             "Recall (weighted)": float(recall_w),
+            "F1 (macro)": float(f1),
+            "F1 (weighted)": float(f1_w),
         }
 
     try:
@@ -1616,6 +1624,7 @@ def compare_candidates(df: pd.DataFrame, target: str, factors: list[str],
             "tree": tree_params, "strategy": strategy,
             "seed": seed, "train_share": train_share, "val_share": val_share,
             "folds": used_folds, "n_cv": n_cv, "metrics": summary,
+            "multi_class": bool(classification and not binary),
             "per_fold": rows, "balanced": bool(balanced and classification),
         })
     return results

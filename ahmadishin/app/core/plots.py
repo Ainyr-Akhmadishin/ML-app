@@ -25,11 +25,24 @@ LEAK_KEYWORDS = ("value_price_usd", "sale_price_usd", "child_min_price",
                  "child_max_price", "child_count")
 
 
-def _png(fig) -> bytes:
+FILL_DPI = 100
+
+
+def _png(fig, exact: bool = False) -> bytes:
+    """PNG фигуры.
+
+    exact=True — картинка рендерится ровно в размер контейнера
+    (figsize задан в дюймах при dpi=FILL_DPI). Никакого bbox_inches='tight':
+    он менял пропорции, и картинка приходила в холст не того размера,
+    из-за чего её приходилось растягивать и текст «плющило».
+    """
     fig.tight_layout()
     buffer = BytesIO()
-    fig.savefig(buffer, format="png", dpi=140, facecolor="white",
-                bbox_inches="tight", pad_inches=0.06)
+    if exact:
+        fig.savefig(buffer, format="png", dpi=FILL_DPI, facecolor="white")
+    else:
+        fig.savefig(buffer, format="png", dpi=140, facecolor="white",
+                    bbox_inches="tight", pad_inches=0.06)
     plt.close(fig)
     return buffer.getvalue()
 
@@ -166,7 +179,7 @@ def class_balance(df: pd.DataFrame, target: str,
     ratio = majority / minority if minority else float("inf")
     ax.set_title(f"Классы цели «{target}»: {len(counts)} классов, "
                  f"дисбаланс {ratio:.1f}:1")
-    return _png(fig)
+    return _png(fig, exact=figsize is not None)
 
 
 def group_means(df: pd.DataFrame, feature: str, target: str,
@@ -221,19 +234,22 @@ def coef_bar(coefs: pd.DataFrame,
     ax.axvline(0, color="#6b7a90", lw=0.8)
     ax.set_title(title)
     ax.set_xlabel("Вклад фактора в прогноз")
-    return _png(fig)
+    ax.tick_params(labelsize=9)
+    return _png(fig, exact=figsize is not None)
 
 
 def metrics_bar(names: list[str], values: dict[str, list[float]],
                 intervals: dict[str, list[tuple[float, float] | None]] | None = None,
                 title: str = "Метрики сохранённых моделей (test)",
                 figsize: tuple[float, float] | None = None,
-                metrics: tuple[str, ...] | None = None) -> bytes:
+                metrics: tuple[str, ...] | None = None,
+                titles: dict[str, str] | None = None) -> bytes:
     """Столбики метрик по моделям, по отдельной панели на метрику.
 
     metrics — список метрик (по умолчанию MAE/MSE/R²);
     intervals — доверительные интервалы (низ, верх) для каждого столбика;
-    если заданы, на столбиках рисуются усы.
+    если заданы, на столбиках рисуются усы;
+    titles — подписи панелей (например, «F1 (macro)» вместо ключа «F1»).
     """
     if not names:
         return b""
@@ -267,10 +283,10 @@ def metrics_bar(names: list[str], values: dict[str, list[float]],
         ax.barh(names[::-1], data[::-1], color="#7c3aed", xerr=xerr,
                 capsize=3, error_kw={"ecolor": "#1a2433", "lw": 1.0})
         ax.axvline(0, color="#6b7a90", lw=0.8)
-        ax.set_title(metric)
+        ax.set_title((titles or {}).get(metric, metric))
         ax.tick_params(labelsize=8)
     for ax in axes[len(metrics):]:
         ax.set_visible(False)
     fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
     fig.suptitle(title)
-    return _png(fig)
+    return _png(fig, exact=figsize is not None)

@@ -43,21 +43,24 @@ QFrame#inputGroup {{
     background: #ffffff;
     border: 1px solid #d3def2;
     border-radius: 8px;
+    min-height: 40px;
 }}
 QFrame#inputGroup QComboBox, QFrame#inputGroup QLineEdit,
 QFrame#inputGroup QSpinBox, QFrame#inputGroup QDoubleSpinBox {{
     border: none;
     background: transparent;
     border-radius: 8px 0 0 8px;
-    padding: 6px 9px;
+    padding: 4px 9px;
+    min-height: 30px;
 }}
 QFrame#inputGroup QPushButton {{
     background: {ACCENT_SOFT};
-    color: #5b21b6;
+    color: #4c1d95;
     border: none;
     border-left: 1px solid {ACCENT_BORDER};
     border-radius: 0 8px 8px 0;
-    padding: 6px 14px;
+    padding: 4px 14px;
+    min-height: 34px;
     font-weight: 600;
 }}
 QFrame#inputGroup QPushButton:hover {{ background: #ddd6fe; }}
@@ -135,8 +138,9 @@ QToolBox::tab {{
     color: #3d4a5c;
     border: 1px solid #e3eaf6;
     border-radius: 9px;
-    padding: 9px 14px;
+    padding: 10px 14px;
     margin-top: 4px;
+    min-height: 36px;
     font-weight: 600;
 }}
 QToolBox::tab:selected {{

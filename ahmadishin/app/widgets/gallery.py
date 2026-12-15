@@ -1,13 +1,16 @@
 from __future__ import annotations
 
-from PyQt5.QtCore import QRect, QSize, Qt
+from PyQt5.QtCore import QRect, QSize, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPixmap
 from PyQt5.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
                              QSlider, QVBoxLayout, QWidget)
 
 
 class PlotView(QWidget):
-    """Холст: масштабирует картинку под размер и сам не растёт."""
+    """Холст: показывает PNG, никогда не искажая его пропорции."""
+
+    # Размер полезной площади изменился — можно перерисовать график.
+    resized = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -19,15 +22,21 @@ class PlotView(QWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setAutoFillBackground(False)
 
-    def set_fill(self, fill: bool, pad: int = 2) -> None:
-        """Заполнение контейнера: картинка растягивается без полей.
+    def set_fill(self, fill: bool, pad: int = 0) -> None:
+        """Режим «на всю площадь».
 
-        Для одиночных графиков пропорции заранее подгоняются под контейнер
-        (см. PlotGallery.fit_inches), поэтому растяжение не искажает текст.
+        Картинка НЕ растягивается: пропорции PNG совпадают с пропорциями
+        контейнера (их задаёт PlotGallery.fit_inches), а painter.drawPixmap
+        с KeepAspectRatio лишь убирает дробный пиксель. Если контейнер
+        изменился, галерея перерисует график заново под новый размер.
         """
         self._fill = bool(fill)
         self._pad = max(0, int(pad)) if fill else 10
         self.update()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.resized.emit()
 
     def fill_size(self) -> QSize:
         """Полезная площадь под картинку с учётом рамки и отступа."""
@@ -83,9 +92,9 @@ class PlotView(QWidget):
                                -self._pad, -self._pad)
         if target.width() <= 0 or target.height() <= 0:
             target = rect
-        if self._fill:
-            painter.drawPixmap(target, self._pixmap)
-            return
+        # Никогда не растягиваем картинку на всю площадь: пропорции PNG
+        # совпадают с контейнером (см. fit_inches), а KeepAspectRatio лишь
+        # убирает субпиксельный зазор. Искажений текста/осей при этом нет.
         scaled = self._pixmap.scaled(target.size(), Qt.KeepAspectRatio,
                                      Qt.SmoothTransformation)
         x = target.x() + (target.width() - scaled.width()) // 2
@@ -176,18 +185,19 @@ class PlotGallery(QFrame):
         else:
             self._box.setContentsMargins(12, 10, 12, 10)
             self._box.setSpacing(8)
-        self.view.set_fill(single, 2 if single else 10)
+        self.view.set_fill(single, 0 if single else 10)
 
-    def fit_inches(self, minimum: tuple[float, float] = (4.0, 3.0)) -> tuple[float, float]:
-        """Пропорции фигуры под фактический размер холста.
+    def fit_inches(self, minimum: tuple[float, float] = (1.6, 1.2)) -> tuple[float, float]:
+        """Размер фигуры в дюймах ровно под фактический холст.
 
-        PNG рендерится в этих дюймах, поэтому при заполнении контейнера
-        картинка не искажается и не оставляет полей.
+        PNG рендерится в этих дюймах при dpi=100 (см. plots.FILL_DPI),
+        поэтому картинка совпадает с контейнером пиксель в пиксель:
+        ни пустых полей, ни растяжения, ни искажённого текста.
         """
         size = self.view.fill_size()
         width = max(minimum[0], size.width() / 100.0)
         height = max(minimum[1], size.height() / 100.0)
-        return round(width, 2), round(height, 2)
+        return width, height
 
     def show_single(self, data: bytes, title: str = "") -> None:
         """Один график: без слайдера, кнопок и счётчика."""
