@@ -31,7 +31,7 @@ FILL_DPI = 100
 def _png(fig, exact: bool = False) -> bytes:
     """PNG фигуры.
 
-    exact=True — картинка рендерится ровно в размер контейнера
+    exact=True - картинка рендерится ровно в размер контейнера
     (figsize задан в дюймах при dpi=FILL_DPI). Никакого bbox_inches='tight':
     он менял пропорции, и картинка приходила в холст не того размера,
     из-за чего её приходилось растягивать и текст «плющило».
@@ -89,7 +89,7 @@ def missing_map(df: pd.DataFrame) -> bytes:
     ax.imshow(sample.T.to_numpy(), aspect="auto", cmap="viridis", interpolation="nearest")
     ax.set_yticks(range(len(df.columns)))
     ax.set_yticklabels([str(c)[:22] for c in df.columns], fontsize=6)
-    ax.set_title("Матрица пропусков (жёлтый — пропуск)")
+    ax.set_title("Матрица пропусков (жёлтый - пропуск)")
     ax.set_xlabel("Индекс строки")
     return _png(fig)
 
@@ -246,10 +246,10 @@ def metrics_bar(names: list[str], values: dict[str, list[float]],
                 titles: dict[str, str] | None = None) -> bytes:
     """Столбики метрик по моделям, по отдельной панели на метрику.
 
-    metrics — список метрик (по умолчанию MAE/MSE/R²);
-    intervals — доверительные интервалы (низ, верх) для каждого столбика;
+    metrics - список метрик (по умолчанию MAE/MSE/R²);
+    intervals - доверительные интервалы (низ, верх) для каждого столбика;
     если заданы, на столбиках рисуются усы;
-    titles — подписи панелей (например, «F1 (macro)» вместо ключа «F1»).
+    titles - подписи панелей (например, «F1 (macro)» вместо ключа «F1»).
     """
     if not names:
         return b""
@@ -257,7 +257,7 @@ def metrics_bar(names: list[str], values: dict[str, list[float]],
     if figsize is not None:
         size = figsize
     elif len(metrics) > 2:
-        # Много метрик — сетка 2×N: картинка ближе к квадрату и не
+        # Много метрик - сетка 2×N: картинка ближе к квадрату и не
         # превращается в тонкую полоску в широкой панели.
         size = (max(6.0, 4.2 * min(2, len(metrics))),
                 max(4.0, 0.40 * len(names) * ((len(metrics) + 1) // 2) + 1.9))

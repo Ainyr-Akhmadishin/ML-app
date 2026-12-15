@@ -9,7 +9,7 @@ from PyQt5.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QSizePoli
 class PlotView(QWidget):
     """Холст: показывает PNG, никогда не искажая его пропорции."""
 
-    # Размер полезной площади изменился — можно перерисовать график.
+    # Размер полезной площади изменился - можно перерисовать график.
     resized = pyqtSignal()
 
     def __init__(self, parent=None):
@@ -177,7 +177,7 @@ class PlotGallery(QFrame):
         self._update_view()
 
     def _apply_mode(self, single: bool) -> None:
-        """Одиночный график занимает всю карточку, пакет — с полями и слайдером."""
+        """Одиночный график занимает всю карточку, пакет - с полями и слайдером."""
         self._single = bool(single)
         if single:
             self._box.setContentsMargins(6, 6, 6, 6)

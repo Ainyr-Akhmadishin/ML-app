@@ -38,7 +38,7 @@ QLabel#section {{
 }}
 QLabel#fieldLabel {{ color: #4a5568; }}
 
-/* Input Group: поле и его кнопка — один визуальный компонент */
+/* Input Group: поле и его кнопка - один визуальный компонент */
 QFrame#inputGroup {{
     background: #ffffff;
     border: 1px solid #d3def2;
@@ -130,26 +130,6 @@ QGroupBox::title {{
     background: #ffffff;
     color: {ACCENT_DARK};
 }}
-
-/* ---------- аккордеон (прогрессивное раскрытие) ---------- */
-QToolBox {{ border: none; background: transparent; }}
-QToolBox::tab {{
-    background: #ffffff;
-    color: #3d4a5c;
-    border: 1px solid #e3eaf6;
-    border-radius: 9px;
-    padding: 10px 14px;
-    margin-top: 4px;
-    min-height: 36px;
-    font-weight: 600;
-}}
-QToolBox::tab:selected {{
-    color: {ACCENT_DARK};
-    background: {ACCENT_SOFT};
-    border-color: {ACCENT_BORDER};
-}}
-QToolBox::tab:hover:!selected {{ background: #f7faff; }}
-QToolBox > QWidget {{ background: transparent; }}
 
 /* ---------- кнопки ---------- */
 QPushButton {{
@@ -376,7 +356,7 @@ QMessageBox {{ background: #ffffff; }}
 
 
 def heading(label, size: int, bold: bool = True) -> None:
-    """Шрифт заголовка задаётся кодом — размер не рассогласуется с layout."""
+    """Шрифт заголовка задаётся кодом - размер не рассогласуется с layout."""
     font = label.font()
     font.setPointSize(size)
     font.setBold(bold)

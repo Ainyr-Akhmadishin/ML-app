@@ -158,7 +158,7 @@ class Database:
             if name not in columns:
                 con.execute(f"ALTER TABLE hypothesis ADD COLUMN {name} {kind}")
         con.execute("UPDATE hypothesis SET kind='stat' WHERE kind IS NULL")
-        # Разбиение по классам: таблица появилась позже (новые базы — из SCHEMA).
+        # Разбиение по классам: таблица появилась позже (новые базы - из SCHEMA).
         con.execute(
             "CREATE TABLE IF NOT EXISTS split_class ("
             " model_id INTEGER REFERENCES model(id), part TEXT,"
@@ -334,7 +334,7 @@ class Database:
                     )
 
     def save_split_classes(self, model_id: int, coverage: dict | None) -> None:
-        """Разбиение «класс × выборка» — как было при обучении модели."""
+        """Разбиение «класс × выборка» - как было при обучении модели."""
         if not coverage:
             return
         counts = coverage.get("counts") or {}
@@ -451,7 +451,7 @@ class Database:
                                sizes.get("test", 0))
 
         # Покрытие классов: сначала из отдельной таблицы, для старых
-        # записей — из JSON-параметров.
+        # записей - из JSON-параметров.
         record["class_coverage"] = (self.load_split_classes(model_id)
                                     or params.get("class_coverage"))
         return record
