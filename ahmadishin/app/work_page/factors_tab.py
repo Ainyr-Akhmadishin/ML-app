@@ -299,7 +299,7 @@ class FactorsTabMixin:
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer != QMessageBox.Yes:
             return
-        self._push_prep_state()
+        self._push_prep_state(kind="delete", tab="factors")
         cleaned = df.drop(columns=chosen, errors="ignore")
         self._prep_log = []
         self._apply_prep_result(
@@ -329,6 +329,9 @@ class FactorsTabMixin:
             QMessageBox.warning(self, "Кодирование", "Не удалось закодировать признаки.")
             return
 
+        # Снимок до кодирования: «← Назад» с «Факторов» вернёт данные и
+        # факторы к этому состоянию так же, как «Отменить кодирование».
+        self._push_prep_state(kind="encoding", tab="factors")
         if self._base_df is None:
             self._base_df = state.df.copy()
             self._base_factors = self._selected_factors()
@@ -360,6 +363,7 @@ class FactorsTabMixin:
         self.refresh()
 
     def undo_encoding(self) -> None:
+        """Кнопка «Отменить кодирование»: возврат к состоянию до кодирования."""
         if self._base_df is None:
             return
         self.state.df = self._base_df
@@ -483,8 +487,8 @@ class FactorsTabMixin:
         self._loading_hypotheses = False
 
     def _fill_eval_hypotheses(self) -> None:
-        """Чек-лист гипотез на вкладке «Оценка»."""
-        table = self.tbl_eval_hypotheses
+        """Чек-лист гипотез на вкладке «Интерпретация»."""
+        table = self.tbl_interp_hypotheses
         table.setRowCount(len(self._hypotheses))
         for r, record in enumerate(self._hypotheses):
             title = QTableWidgetItem(record.get("formulation") or "")
@@ -516,7 +520,7 @@ class FactorsTabMixin:
                        else "не подтвердилась")
             other = 3 if item.column() == 2 else 2
             self._loading_hypotheses = True
-            other_item = self.tbl_eval_hypotheses.item(row, other)
+            other_item = self.tbl_interp_hypotheses.item(row, other)
             if other_item is not None:
                 other_item.setCheckState(Qt.Unchecked)
             self._loading_hypotheses = False

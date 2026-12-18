@@ -190,6 +190,13 @@
             </item>
            </layout>
           </item>
+          <item>
+           <widget class="QPushButton" name="btn_test">
+            <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
+            <property name="text"><string>Протестировать модели</string></property>
+            <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+           </widget>
+          </item>
          </layout>
         </widget>
        </item>

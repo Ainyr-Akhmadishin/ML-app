@@ -10,7 +10,8 @@ import pandas as pd
 
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtWidgets import (
-    QHeaderView, QLabel, QSizePolicy, QVBoxLayout, QWidget
+    QFrame, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy,
+    QVBoxLayout, QWidget
 )
 
 from ..core import plots
@@ -53,9 +54,14 @@ class WorkPage(DatasetTabMixin,
         self._hypotheses: list[dict] = []
         self._loading_hypotheses = False
         self._model_result: dict | None = None
+        # Модели, отложенные в «оперативную память» для сравнения, но ещё не
+        # сохранённые в базу. Живут только до конца сессии.
+        self._session_models: list[dict] = []
         self._loading_factors = False
         self._factors_loaded = False
-        self._factors_dataset: int | None = None
+        # Ключ задачи, для которого загружено состояние: (датасет, задача,
+        # цель, тип задачи). Смена любого поля полностью сбрасывает этапы.
+        self._factors_dataset: tuple | None = None
         self._auto_chosen: list[str] = []
         self._base_df: pd.DataFrame | None = None
         self._base_factors: list[str] = []
@@ -66,13 +72,16 @@ class WorkPage(DatasetTabMixin,
         self._cv_results: list[dict] = []
         self._cv_width = 0
         self._factors_width = 0
-        self._prep_history: list[pd.DataFrame] = []
+        self._prep_history: list[dict] = []
         self._prep_log: list[str] = []
         self._fill_selected: set[str] | None = None
         self._loading_quality = False
         self._eval_threshold_value: float | None = None
         self._eval_locked = False
         self._task_type_seen: str | None = None
+        # Кнопки «← Назад» по вкладкам-этапам: откатывают действие этапа
+        # (если оно было) и возвращают на предыдущую вкладку.
+        self._stage_buttons: dict[int, QPushButton] = {}
 
         load_ui("work_page", self)
 
@@ -87,12 +96,13 @@ class WorkPage(DatasetTabMixin,
                     self.lbl_quality, self.lbl_chart_params,
                     self.lbl_factors_table, self.lbl_hypothesis_new,
                     self.lbl_hypothesis_list,
-                    self.lbl_weights,
                     self.lbl_model_params, self.lbl_metrics,
-                    self.lbl_compare, self.lbl_eval_hypotheses,
+                    self.lbl_compare,
                     self.lbl_cv_title, self.lbl_cv_params,
-                    self.lbl_interp_weights, self.lbl_conclusion,
+                    self.lbl_interp_weights, self.lbl_interp_metrics,
+                    self.lbl_interp_hypotheses,
                     self.lbl_confusion, self.lbl_predictions,
+                    self.lbl_eval_formula_title,
                     self.lbl_split_coverage, self.lbl_eda_balance_title,
                     self.lbl_prep_fill, self.lbl_prep_clean}
         for label in sections:
@@ -126,7 +136,7 @@ class WorkPage(DatasetTabMixin,
             label.setObjectName("fieldLabel")
         for hint in (self.lbl_fill_hint, self.lbl_clean_hint,
                      self.lbl_prep_log, self.lbl_m_encoder_hint,
-                     self.lbl_balanced_hint, self.lbl_split_warning,
+                     self.lbl_split_warning,
                      self.lbl_eda_balance_summary, self.lbl_cv_hint,
                      self.lbl_result_threshold, self.lbl_cv_count):
             hint.setObjectName("hint")
@@ -143,25 +153,29 @@ class WorkPage(DatasetTabMixin,
         self.edaCleanControls.setColumnStretch(0, 0)
         self.edaCleanControls.setColumnStretch(1, 1)
         self.edaCleanControls.setColumnMinimumWidth(0, 150)
-        self.lbl_quality.setToolTip("Клик по строке строит график справа")
+        self.lbl_quality.setToolTip(
+            "Клик по строке строит график справа. Галочки в таблице качества "
+            "ограничивают набор признаков для очистки; каждое действие можно "
+            "отменить.")
+        self.btn_cv_add.setToolTip(
+            "Кандидат обучается на train и оценивается на валидации: "
+            "ищите баланс между метриками и сложностью")
 
         for card in (self.box_model_params, self.box_cv_params,
                      self.box_split_preview):
             card.setObjectName("card")
             # Карточки формы держат высоту по контенту и не оставляют
-            # пустоты под собой: остаток высоты забирает таблица весов.
+            # пустоты под собой: остаток высоты забирает график.
             card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         # Форма шире предпросмотра, но предпросмотру хватает места,
         # чтобы названия классов не обрезались.
         self.modelParamsRow.setStretch(0, 3)
         self.modelParamsRow.setStretch(1, 2)
-        # В левой колонке всё свободное место забирает таблица весов:
-        # без этого между кнопками и заголовком остаётся пустая полоса.
-        self.modelLeftLayout.setStretch(0, 0)
-        self.modelLeftLayout.setStretch(1, 0)
-        self.modelLeftLayout.setStretch(2, 0)
-        self.modelLeftLayout.setStretch(3, 1)
-        self.tbl_weights.setMinimumHeight(120)
+        # Вкладка «Модель»: сверху форма и кнопки, снизу график на всю ширину.
+        # Свободную высоту забирает график, а форма держит высоту по контенту.
+        self.trainLayout.setStretch(0, 0)
+        self.trainLayout.setStretch(1, 0)
+        self.trainLayout.setStretch(2, 1)
         # Ряд кнопок обучения: три равные доли без фиксированной ширины.
         for index in range(self.modelButtons.count()):
             self.modelButtons.setStretch(index, 1)
@@ -218,8 +232,9 @@ class WorkPage(DatasetTabMixin,
         self.btn_cv_mode.setObjectName("secondary")
         self.btn_eda_balance_back.setObjectName("ghost")
         self.btn_eval_back.setObjectName("ghost")
-        # «Показать» и «Средние по группам» живут внутри Input Group:
-        # их вид задаёт группа, отдельная роль только запутала бы стили.
+        # Сохранение после оценки - второстепенное действие рядом с
+        # «Проверить на тесте».
+        self.btn_eval_save.setObjectName("secondary")
         self.btn_cv_add.setObjectName("secondary")
         self.btn_cv_use.setObjectName("secondary")
         self.btn_cv_remove.setObjectName("ghost")
@@ -228,8 +243,27 @@ class WorkPage(DatasetTabMixin,
 
         self.gallery = self._attach_gallery(self.galleryHost)
         self.model_gallery = self._attach_gallery(self.modelGalleryHost)
+        # До обучения на месте графика показываем подсказку, а не пустое поле.
+        self.model_gallery.show_message(
+            "График коэффициентов появится после обучения модели")
         self.cv_gallery = self._attach_gallery(self.cvGalleryHost)
         self.eval_gallery = self._attach_gallery(self.evalGalleryHost)
+        # До фиксации порога на «Оценке» показывается уравнение модели.
+        self._eval_formula_tooltips = {}
+        formula = self.lbl_eval_formula
+        formula.setTextFormat(Qt.RichText)
+        formula.setTextInteractionFlags(
+            Qt.TextSelectableByMouse | Qt.LinksAccessibleByMouse)
+        formula.setStyleSheet(
+            "color: #12203c; font-family: Consolas, 'Courier New', monospace;"
+            " background: transparent;")
+        formula.linkHovered.connect(self._on_eval_formula_link_hovered)
+        self.evalFormulaScroll.setFrameShape(QFrame.NoFrame)
+        self.evalFormulaHost.setStyleSheet("background: transparent;")
+        self.evalFormulaScroll.setStyleSheet("background: transparent;")
+        self.evalStackOuter.setCurrentWidget(self.evalGalleryHost)
+        self.eval_gallery.show_message(
+            "Проверьте модель на тесте, чтобы увидеть уравнение модели.")
         self.interp_gallery = self._attach_gallery(self.interpGalleryHost)
         # Изменение размера холста (в т.ч. перетаскивание сплиттера) -
         # повод перерисовать график под новые пропорции.
@@ -260,10 +294,6 @@ class WorkPage(DatasetTabMixin,
         self.edaPrepRow.setStretch(0, 2)
         self.edaPrepRow.setStretch(1, 3)
         self.factorsSplitter.setSizes([900, 520])
-        # Модель: слева кнопки и веса, справа график коэффициентов.
-        self.modelSplitter.setStretchFactor(0, 3)
-        self.modelSplitter.setStretchFactor(1, 4)
-        self.modelSplitter.setSizes([560, 720])
         self.cvSplitter.setSizes([220, 520])
         self.interpSplitter.setSizes([640, 620])
         # Дисбаланс: текст выводов ~30%, график ~70%.
@@ -273,11 +303,8 @@ class WorkPage(DatasetTabMixin,
 
         self.datasetLayout.setStretch(2, 3)
         self.datasetLayout.setStretch(4, 2)
-        # Оценка: модель, карточки метрик/сравнения, порог, матрица, гипотезы.
-        self.evalSplitter.setStretchFactor(0, 1)
-        self.evalSplitter.setStretchFactor(1, 1)
-        self.evalSplitter.setSizes([620, 620])
-        # Верхние карточки держат высоту по контенту, остаток делят
+        # Оценка: модель, карточки метрик/сравнения, порог, матрица, график.
+        # Верхние карточки держат высоту по контенту, остаток высоты
         # блок матрицы/предсказаний и нижний сплиттер с графиком.
         self.evalLayout.setStretch(2, 3)
         self.evalLayout.setStretch(3, 4)
@@ -302,6 +329,13 @@ class WorkPage(DatasetTabMixin,
         self.edaStack.setCurrentWidget(self.page_eda_main)
 
         self._prepare_interface()
+
+        # Панели «← Назад» по этапам (кроме первого: «Данные») вставляются в
+        # верхний ряд каждой вкладки. Кнопка не только переключает вкладку, но
+        # и откатывает последнее действие этапа (удаление/подготовку/кодирование,
+        # обучение модели, фиксацию порога), если оно было.
+        self._build_stage_buttons()
+        self.tabs.currentChanged.connect(self._on_stage_changed)
 
         self.btn_back.clicked.connect(self.on_back)
         self.btn_build.clicked.connect(self.build_chart)
@@ -330,7 +364,9 @@ class WorkPage(DatasetTabMixin,
         self.btn_add_hypothesis.clicked.connect(self.add_hypothesis)
         self.btn_delete_hypothesis.clicked.connect(self.delete_hypothesis)
         self.btn_train.clicked.connect(self.train_model)
-        self.btn_save_model.clicked.connect(self.save_model)
+        # На вкладке «Модель» - отложить в память для сравнения; окончательное
+        # сохранение в базу - кнопкой на вкладке «Оценка».
+        self.btn_save_model.clicked.connect(self.remember_model)
         self.btn_cv_mode.clicked.connect(self.open_cv_mode)
         self.btn_cv_exit.clicked.connect(self.close_cv_mode)
         self.btn_cv_add.clicked.connect(self.add_candidate)
@@ -338,7 +374,6 @@ class WorkPage(DatasetTabMixin,
         self.btn_cv_remove.clicked.connect(self.remove_candidate)
         self.btn_cv_clear.clicked.connect(self.clear_candidates)
         self.tbl_candidates.itemSelectionChanged.connect(self._on_candidate_selected)
-        self.btn_load_model.clicked.connect(self.show_saved_model)
         self.cmb_interp_model.currentIndexChanged.connect(self.show_saved_model)
         self.btn_group_chart.clicked.connect(self.build_group_chart)
         self.cmb_eval_model.currentIndexChanged.connect(
@@ -351,12 +386,19 @@ class WorkPage(DatasetTabMixin,
         self.cmb_class_metric.currentTextChanged.connect(
             self._on_class_metric_changed)
         self.btn_eval_test.clicked.connect(self._show_eval_result)
+        self.btn_eval_save.clicked.connect(self.save_model)
         self.btn_eval_back.clicked.connect(self._back_to_pick)
+        self.chk_eda_balanced.toggled.connect(self._on_eda_balanced_toggled)
+        self._sync_balanced_hint()
         self.tbl_hypotheses.itemSelectionChanged.connect(self._on_hypothesis_selected)
         self.cmb_f_encoder.currentTextChanged.connect(self._sync_encoder_labels)
         # Предпросмотр классов по выборкам пересчитывается без обучения.
-        for spin in (self.spn_train, self.spn_val, self.spn_seed):
-            spin.valueChanged.connect(self._refresh_split_preview)
+        # Границы долей зависят от размера датасета: при смене train/val они
+        # пересчитываются, а _apply_split_limits сам обновляет предпросмотр.
+        for spin in (self.spn_train, self.spn_val,
+                     self.spn_cv_train, self.spn_cv_val):
+            spin.valueChanged.connect(self._apply_split_limits)
+        self.spn_seed.valueChanged.connect(self._refresh_split_preview)
         self.cmb_split_mode.currentTextChanged.connect(self._refresh_split_preview)
         self.tbl_split_coverage.setSizePolicy(QSizePolicy.Expanding,
                                               QSizePolicy.Preferred)
@@ -372,6 +414,125 @@ class WorkPage(DatasetTabMixin,
                                              QSizePolicy.Fixed)
         # Таблица покрытия по классам не должна занимать карточку целиком.
         self.box_split_preview.setMinimumWidth(300)
+
+    def _build_stage_buttons(self) -> None:
+        """Добавляет кнопку «← Назад» в начало каждой вкладки, кроме первой.
+
+        Один клик = отменить последнее действие этапа (если оно было) и
+        вернуться на предыдущую вкладку. Кнопка «Вперёд» не нужна: вкладки
+        и так доступны, а лишняя кнопка занимала место.
+        """
+        tabs = self.tabs
+        for index in range(1, tabs.count()):
+            page = tabs.widget(index)
+            layout = page.layout()
+            if layout is None:
+                continue
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(8)
+            back = QPushButton("← Назад")
+            back.setObjectName("ghost")
+            back.setMinimumHeight(32)
+            back.clicked.connect(self.go_stage_back)
+            row.addWidget(back)
+            row.addStretch(1)
+            layout.insertLayout(0, row)
+            self._stage_buttons[index] = back
+        self._on_stage_changed(tabs.currentIndex())
+
+    def _on_stage_changed(self, index: int) -> None:
+        """Подсказка «← Назад» зависит от того, что сейчас можно откатить."""
+        self._refresh_stage_hints()
+
+    def _refresh_stage_hints(self) -> None:
+        """Обновляет подсказку «← Назад» на текущей вкладке."""
+        index = self.tabs.currentIndex()
+        back = getattr(self, "_stage_buttons", {}).get(index)
+        if back is None:
+            return
+        page = self.tabs.widget(index)
+        action = self._stage_rollback_label(page)
+        back.setEnabled(index > 0)
+        back.setToolTip(
+            f"Отменить: {action} и вернуться на предыдущий этап"
+            if action else "Вернуться на предыдущий этап")
+
+    def _stage_rollback_label(self, page) -> str:
+        """Краткое описание отменяемого действия этапа для подсказки."""
+        if page is self.tab_eda:
+            return ("подготовку данных"
+                    if self._last_action_on("eda", ("prep",)) else "")
+        if page is self.tab_factors:
+            action = self._last_action_on("factors",
+                                          ("encoding", "delete", "prep"))
+            if action is None:
+                return ""
+            return {"encoding": "кодирование",
+                    "delete": "удаление факторов"}.get(
+                        action.get("kind"), "действие с факторами")
+        if page is self.tab_model:
+            if self.modelStack.currentWidget() is self.page_cv:
+                return "подбор модели"
+            if self._model_result is not None \
+                    and not self._model_result.get("session_id") \
+                    and not self._model_result.get("saved_model_id"):
+                return "обучение модели"
+            return ""
+        if page is self.tab_eval:
+            return "фиксацию порога" if self._eval_locked else ""
+        return ""
+
+    def go_stage_back(self) -> None:
+        """Возврат на предыдущий этап с откатом последнего действия этапа."""
+        index = self.tabs.currentIndex()
+        if index <= 0:
+            return
+        self._rollback_stage(index)
+        self.tabs.setCurrentIndex(index - 1)
+
+    def _reset_model_result(self) -> None:
+        """Убирает обученную, но не отложенную в память модель."""
+        self._model_result = None
+        self._coef_result = None
+        self._eval_threshold_value = None
+        self._eval_locked = False
+        self.lbl_result_threshold.setText("")
+        self.ed_model_name.clear()
+        for widget in (self.tbl_metrics, self.tbl_confusion,
+                       self.tbl_predictions, self.tbl_compare):
+            self._reset_table(widget)
+        self.model_gallery.show_message(
+            "График коэффициентов появится после обучения модели")
+        self._refresh_models()
+
+    def _rollback_stage(self, index: int) -> None:
+        """Откатывает последнее действие этапа ``index`` перед возвратом.
+
+        - с «ИАД»: отменяет последнее действие подготовки (пропуски/удаление
+          столбцов), если оно было;
+        - с «Факторов»: отменяет кодирование; если его не было - отменяет
+          последнее удаление/подготовку, сделанную на этом этапе;
+        - с «Модели»: закрывает подбор CV и убирает только что обученную,
+          но не отложенную в память модель;
+        - с «Оценки»: снимает фиксацию порога - снова доступен подбор.
+        """
+        page = self.tabs.widget(index)
+        if page is self.tab_eda:
+            if self._last_action_on("eda", ("prep",)) is not None:
+                self.undo_last_action("eda", ("prep",))
+        elif page is self.tab_factors:
+            self.undo_last_action("factors", ("encoding", "delete", "prep"))
+        elif page is self.tab_model:
+            if self.modelStack.currentWidget() is self.page_cv:
+                self.close_cv_mode()
+            if self._model_result is not None \
+                    and not self._model_result.get("session_id") \
+                    and not self._model_result.get("saved_model_id"):
+                self._reset_model_result()
+        elif page is self.tab_eval:
+            if self._eval_locked:
+                self._back_to_pick()
 
     def _toggle_prep_panel(self, expanded: bool) -> None:
         """Панель подготовки показывается только по запросу."""
@@ -449,8 +610,7 @@ class WorkPage(DatasetTabMixin,
         if getattr(self, "_cv_results", None) \
                 and stale(self.cv_gallery, "cv"):
             self._fill_candidates_chart()
-        # Заглушка «появится после…» перерисовке не подлежит, поэтому
-        # обновляем график метрик только когда он реально показан.
+        # График метрик больше не строится: в области «Оценки» формула/заглушка.
         if self.eval_gallery.isVisible() and stale(self.eval_gallery, "eval"):
             self._build_eval_charts()
         target = getattr(self, "_balance_target", None)
@@ -522,21 +682,21 @@ class WorkPage(DatasetTabMixin,
         _set_headers(self.tbl_hypotheses,
                      ["Гипотеза", "Фактор / цель", "Статус"])
         self.tbl_hypotheses.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        _set_headers(self.tbl_eval_hypotheses,
+        _set_headers(self.tbl_interp_hypotheses,
                      ["Гипотеза", "Фактор / цель", "Да", "Нет"])
-        eval_head = self.tbl_eval_hypotheses.horizontalHeader()
-        eval_head.setSectionResizeMode(QHeaderView.Interactive)
-        eval_head.setSectionResizeMode(0, QHeaderView.Stretch)
-        self.tbl_eval_hypotheses.setColumnWidth(1, 150)
-        self.tbl_eval_hypotheses.setColumnWidth(2, 46)
-        self.tbl_eval_hypotheses.setColumnWidth(3, 46)
-        self.tbl_eval_hypotheses.horizontalHeaderItem(2).setToolTip(
+        interp_hyp_head = self.tbl_interp_hypotheses.horizontalHeader()
+        interp_hyp_head.setSectionResizeMode(QHeaderView.Interactive)
+        interp_hyp_head.setSectionResizeMode(0, QHeaderView.Stretch)
+        self.tbl_interp_hypotheses.setColumnWidth(1, 150)
+        self.tbl_interp_hypotheses.setColumnWidth(2, 46)
+        self.tbl_interp_hypotheses.setColumnWidth(3, 46)
+        self.tbl_interp_hypotheses.horizontalHeaderItem(2).setToolTip(
             "Гипотеза подтвердилась")
-        self.tbl_eval_hypotheses.horizontalHeaderItem(3).setToolTip(
+        self.tbl_interp_hypotheses.horizontalHeaderItem(3).setToolTip(
             "Гипотеза не подтвердилась")
-        self.tbl_eval_hypotheses.setHorizontalScrollBarPolicy(
+        self.tbl_interp_hypotheses.setHorizontalScrollBarPolicy(
             Qt.ScrollBarAlwaysOff)
-        self.tbl_eval_hypotheses.itemChanged.connect(
+        self.tbl_interp_hypotheses.itemChanged.connect(
             self._on_eval_hypothesis_changed)
         _set_headers(self.tbl_compare, ["Модель", *METRICS])
         self.tbl_compare.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -570,12 +730,6 @@ class WorkPage(DatasetTabMixin,
         self.tbl_quality.verticalHeader().setDefaultSectionSize(28)
         self.tbl_quality.cellClicked.connect(self._on_quality_row_clicked)
         self.tbl_quality.itemChanged.connect(self._on_quality_check_changed)
-        _set_headers(self.tbl_weights, ["Фактор", "Коэффициент", "Вклад, %"])
-        weights_head = self.tbl_weights.horizontalHeader()
-        weights_head.setSectionResizeMode(QHeaderView.Interactive)
-        weights_head.setSectionResizeMode(0, QHeaderView.Stretch)
-        self.tbl_weights.setColumnWidth(1, 135)
-        self.tbl_weights.setColumnWidth(2, 100)
         _set_headers(self.tbl_metrics, ["Метрика", "Train", "Валидация", "Test",
                                         "95 % ДИ (test)"])
         _set_headers(self.tbl_confusion, ["Факт \\ Прогноз"])
@@ -584,7 +738,7 @@ class WorkPage(DatasetTabMixin,
             table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         _set_headers(self.tbl_candidates,
                      ["Название", "Алгоритм", "Масштаб", "Кодирование",
-                      "train/val · схема", "seed", "MAE", "MSE", "R²"])
+                      "train/val · схема", "MAE", "MSE", "R²"])
         cand_header = self.tbl_candidates.horizontalHeader()
         cand_header.setSectionResizeMode(QHeaderView.Interactive)
         cand_header.setMinimumSectionSize(46)
@@ -599,3 +753,6 @@ class WorkPage(DatasetTabMixin,
         self.tbl_interp_weights.setColumnWidth(1, 145)
         self.tbl_interp_weights.setColumnWidth(2, 100)
         self.tbl_interp_weights.setColumnWidth(3, 145)
+        _set_headers(self.tbl_interp_metrics,
+                     ["Метрика", "Train", "Валидация", "Test",
+                      "95 % ДИ (test)"])

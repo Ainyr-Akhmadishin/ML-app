@@ -13,7 +13,7 @@ from ..core.ml import (
 )
 
 from .helpers import _set_headers, _balance_columns
-from .constants import METRICS
+from .constants import METRICS, CLS_ALGOS
 
 
 class ModelTabMixin:
@@ -35,6 +35,11 @@ class ModelTabMixin:
         factors = self._current_factors()
         if factors is None:
             return
+        # Галочка «Дисбаланс классов» на ИАД принудительно включает взвешивание.
+        if self.chk_eda_balanced.isChecked() and not self.chk_balanced.isChecked():
+            self.chk_balanced.blockSignals(True)
+            self.chk_balanced.setChecked(True)
+            self.chk_balanced.blockSignals(False)
 
         try:
             result = train_model(
@@ -58,6 +63,18 @@ class ModelTabMixin:
             return
 
         self._model_result = result
+        # Запоминаем доли нарезки и seed той модели, что реально обучена:
+        # запомненная в память модель должна сохраняться со своими долями,
+        # даже если пользователь потом покрутит спинбоксы.
+        result["train_share"] = float(self.spn_train.value())
+        result["val_share"] = (float(self.spn_val.value())
+                               if getattr(state, "task_type", "") == "Классификация"
+                               else 0.0)
+        result["seed"] = int(self.spn_seed.value())
+        # Имя модели по умолчанию - задача + алгоритм: при сохранении сразу
+        # видно, какую задачу решает модель. Своё имя не перезаписываем.
+        if not self.ed_model_name.text().strip():
+            self.ed_model_name.setText(self._default_model_name(result))
         # Пропорции графика зависят от размера контейнера.
         self._coef_result = result
         if getattr(state, "task_type", "") == "Классификация":
@@ -67,10 +84,22 @@ class ModelTabMixin:
             self._rebuild_metric_choices(binary=bool(result.get("binary", True)))
             self._prepare_thresholds_from(result)
             self._eval_threshold_value = self._eval_threshold()
+            self._sync_eval_stage()
             self.show_eval_model()
+            self._sync_eval_stack()
         else:
             self._fill_regression_metrics(result)
+            self._sync_eval_stage()
+            self._sync_eval_stack()
+            self._show_eval_formula()
         self._show_model(result)
+
+    @staticmethod
+    def _default_model_name(result: dict) -> str:
+        """Имя по умолчанию: решаемая задача + алгоритм и препроцессинг."""
+        task = result.get("task") or "Регрессия"
+        return (f"{task}: {result['algo']} · {result['encoder']} · "
+                f"{result['scaler']}")
 
     def _prepare_thresholds_from(self, result: dict) -> None:
         """Список порогов из вероятностей валидации; без неё - из теста."""
@@ -148,7 +177,13 @@ class ModelTabMixin:
 
         config = self._candidate_config()
         if not config["name"]:
-            config["name"] = self._short_label(config)
+            config["name"] = self._short_label(
+                config, getattr(state, "task_type", "Регрессия"))
+        # Галочка «Дисбаланс классов» на ИАД принудительно включает взвешивание.
+        if self.chk_eda_balanced.isChecked() and not self.chk_balanced.isChecked():
+            self.chk_balanced.blockSignals(True)
+            self.chk_balanced.setChecked(True)
+            self.chk_balanced.blockSignals(False)
 
         try:
             result = compare_candidates(
@@ -171,8 +206,8 @@ class ModelTabMixin:
         self.ed_cv_name.clear()
 
     @staticmethod
-    def _short_label(item: dict) -> str:
-        """Короткая подпись кандидата: алгоритм, масштаб, кодирование."""
+    def _short_label(item: dict, task: str | None = None) -> str:
+        """Короткая подпись кандидата: задача, алгоритм, масштаб, кодирование."""
         scaler = {"StandardScaler": "Std", "MinMaxScaler": "MinMax",
                   "RobustScaler": "Robust", "Без масштабирования": "без масшт."}.get(
                       item["scaler"], item["scaler"])
@@ -186,7 +221,8 @@ class ModelTabMixin:
             if leaves:
                 parts.append(f"листьев {leaves}")
         parts.extend((scaler, item["encoder"]))
-        return " · ".join(parts)
+        label = " · ".join(parts)
+        return f"{task}: {label}" if task else label
 
     def remove_candidate(self) -> None:
         row = self.tbl_candidates.currentRow()
@@ -206,7 +242,7 @@ class ModelTabMixin:
         results = self._cv_results
         names = self._metric_names()
         _set_headers(table, ["Название", "Алгоритм", "Масштаб", "Кодирование",
-                             "train/val · схема", "seed", *names])
+                             "train/val · схема", *names])
         table.blockSignals(True)
         table.setRowCount(len(results))
         main = "F1" if "F1" in names else ("Accuracy" if "Accuracy" in names
@@ -229,7 +265,6 @@ class ModelTabMixin:
                  + ("hold-out" if item.get("strategy") == "hold-out"
                     else f"{item['folds']}-fold")
                  + (" · взвеш." if item.get("balanced") else "")),
-                str(item["seed"]),
                 *(f"{item['metrics'][m][0]:.4f}" for m in names),
             ]
             for c, text in enumerate(cells):
@@ -322,30 +357,135 @@ class ModelTabMixin:
         self.ed_model_name.setText(item.get("name", ""))
         self.close_cv_mode()
 
-    def save_model(self) -> None:
-        state = self.state
-        if not self._model_result:
+    def remember_model(self) -> None:
+        """Откладывает обученную модель в память для сравнения.
+
+        Это НЕ сохранение в базу: модель живёт в списке «Оценки» до конца
+        сессии и попадает на график сравнения. В базу она попадёт только по
+        кнопке «Сохранить модель» на вкладке «Оценка».
+        """
+        result = self._model_result
+        if not result:
             QMessageBox.information(self, "Модель", "Сначала обучите модель.")
             return
-        if state.task_id is None:
-            QMessageBox.warning(self, "Модель", "Сначала сохраните задачу на общей форме.")
+        # Имя берём из поля; если пусто - по умолчанию (задача + алгоритм).
+        name = self.ed_model_name.text().strip() or self._default_model_name(result)
+        entry = dict(result)
+        entry["name"] = name
+        # Повторное «запомнить» того же результата не плодит дубли.
+        if result.get("session_id"):
+            self._refresh_models()
+            QMessageBox.information(
+                self, "Модель",
+                f"Модель уже в памяти для сравнения: {name}")
             return
+        entry["session_id"] = f"mem-{len(self._session_models) + 1}"
+        self._session_models.append(entry)
+        result["session_id"] = entry["session_id"]
+        # Открываем запомненную модель в «Оценке» и обновляем сравнение.
+        self._refresh_models(select_session=entry["session_id"])
+        QMessageBox.information(
+            self, "Модель",
+            f"Модель отложена в память для сравнения: {name}\n"
+            "Окончательно сохранить её можно на вкладке «Оценка».")
 
-        result = self._model_result
-        name = self.ed_model_name.text().strip()
+    def _selected_eval_model(self) -> dict | None:
+        """Модель, выбранная в «Оценке», если её ещё можно сохранить.
+
+        Источник для итогового сохранения в базу: запомненная в памяти или
+        последняя обученная. Уже сохранённую из БД запись повторно не
+        сохраняем - вернётся ``None``.
+        """
+        data = self.cmb_eval_model.currentData()
+        if data is None:
+            return self._model_result
+        if isinstance(data, str) and data.startswith("mem-"):
+            return self._session_model(data)
+        return None
+
+    def _session_model(self, session_id: str | None) -> dict | None:
+        """Запись из «оперативной памяти» по её идентификатору."""
+        if not session_id:
+            return None
+        return next((m for m in self._session_models
+                     if m.get("session_id") == session_id), None)
+
+    def _select_session_model(self, session_id: str) -> None:
+        """Выбирает запомненную модель в комбобоксе «Оценки»."""
+        combo = self.cmb_eval_model
+        index = combo.findData(session_id)
+        if index >= 0:
+            combo.blockSignals(True)
+            combo.setCurrentIndex(index)
+            combo.blockSignals(False)
+
+    def _record_for_data(self, data) -> dict:
+        """Запись модели по значению `currentData` комбобокса «Оценки».
+
+        ``None`` - текущая обученная модель, ``"mem-N"`` - модель из памяти,
+        число - сохранённая модель из базы.
+        """
+        if data is None:
+            return self._model_result or {}
+        if isinstance(data, str) and data.startswith("mem-"):
+            return self._session_model(data) or {}
+        if isinstance(data, int):
+            return self.state.db.load_model(data) or {}
+        return {}
+
+    def save_model(self, checked: bool = False, *, select: bool = True) -> None:
+        """Окончательно сохраняет модель (выбранную в «Оценке») в базу."""
+        state = self.state
+        if not self._model_result and not self._session_models:
+            QMessageBox.information(self, "Модель", "Сначала обучите модель.")
+            return
+        result = self._selected_eval_model()
+        if not result:
+            QMessageBox.information(
+                self, "Модель",
+                "Выберите модель для сохранения на вкладке «Оценка».")
+            return
+        # Повторную запись того же сохранённого результата не дублируем.
+        if result.get("saved_model_id"):
+            QMessageBox.information(
+                self, "Модель",
+                "Эта модель уже сохранена. Обучите заново или запомните "
+                "новую модель, чтобы сохранить отдельную версию.")
+            return
+        if state.task_id is None:
+            # Сохранение доступно и без явной задачи: создаём её на месте,
+            # чтобы модель после оценки не терялась.
+            if not state.has_data:
+                QMessageBox.warning(self, "Модель",
+                                    "Сначала загрузите данные и задайте цель.")
+                return
+            if state.dataset_id is None:
+                state.dataset_id = state.db.save_dataset(
+                    state.df, state.source_path, state.description,
+                    state.separator, state.encoding)
+            name = state.task_name or (state.description or "Задача")
+            state.task_id = state.db.save_task(
+                state.dataset_id, name, state.target, state.description)
+
+        name = result.get("name")
+        if not name and result is self._model_result:
+            # Прямое сохранение обученной модели: берём имя из поля «Название».
+            name = self.ed_model_name.text().strip()
         if not name:
-            name = (f"{result['algo']} · {result['encoder']} · "
-                    f"{result['scaler']}")
-        train_share = float(self.spn_train.value())
+            name = self._default_model_name(result)
+        # Доли нарезки берём у самой модели: запомненная в память могла быть
+        # обучена при других значениях спинбоксов.
+        train_share = float(result.get("train_share", self.spn_train.value()))
         if getattr(state, "task_type", "") == "Классификация":
-            val_share = float(self.spn_val.value())
+            val_share = float(result.get("val_share", self.spn_val.value()))
         else:
             val_share = 0.0
         test_share = round(max(0.0, 1 - train_share - val_share), 4)
+        seed = int(result.get("seed", self.spn_seed.value()))
 
         model_id = state.db.save_model(
             state.task_id, result["algo"], result["encoder"], result["scaler"],
-            train_share, val_share, test_share, int(self.spn_seed.value()),
+            train_share, val_share, test_share, seed,
             result["intercept"], result["n_factors"], name,
         )
         state.db.save_weights(model_id, result["coefs"])
@@ -388,13 +528,21 @@ class ModelTabMixin:
                               ci=result.get("ci"), n_boot=result.get("n_boot", 0),
                               conf=result.get("conf", 0.95))
         state.db.save_split_classes(model_id, result.get("class_coverage"))
+        # Модель + препроцессор в BLOB: позволяет применять её на новых данных.
+        if result.get("artifact"):
+            try:
+                state.db.save_model_blob(model_id, result["artifact"])
+            except Exception:
+                pass
         # Помечаем: этот результат уже сохранён и не должен дублироваться
-        # на графике метрик как «Текущая модель».
+        # на графике метрик как отдельная «Текущая модель».
         result["saved_model_id"] = model_id
-        self._refresh_models(select_id=model_id)
+        self._refresh_models(select_id=model_id if select else None)
+        self._sync_eval_stage()
         QMessageBox.information(self, "Модель", f"Модель сохранена: {name}")
 
-    def _refresh_models(self, select_id: int | None = None) -> None:
+    def _refresh_models(self, select_id: int | None = None,
+                        select_session: str | None = None) -> None:
         task_id = self.state.task_id
         models = self.state.db.list_models(task_id) if task_id else []
         classification = (getattr(self.state, "task_type", "Регрессия")
@@ -407,11 +555,30 @@ class ModelTabMixin:
             combo.clear()
             for record in items:
                 combo.addItem(record["name"] or f"Модель {record['id']}", record["id"])
-            if combo is self.cmb_eval_model and self._model_result:
-                # Свежеобученная модель по умолчанию: сохранённые - по выбору.
-                combo.insertItem(0, "Текущая модель (не сохранена)", None)
+            if combo is self.cmb_eval_model:
+                # Запомненные в памяти модели - сверху, чтобы их можно было
+                # сравнить и окончательно сохранить.
+                for entry_model in self._session_models:
+                    if not self._is_session_compatible(entry_model, classification):
+                        continue
+                    if entry_model.get("saved_model_id"):
+                        # Уже сохранена в базу - показываем её оттуда.
+                        continue
+                    label = entry_model.get("name") or "Модель (в памяти)"
+                    combo.addItem(f"[в памяти] {label}", entry_model["session_id"])
+                # Текущая обученная модель показывается отдельной строкой,
+                # только пока она не запомнена и не сохранена (иначе она уже
+                # есть в списке памяти или в базе).
+                current = self._model_result
+                if current and not current.get("session_id") \
+                        and not current.get("saved_model_id"):
+                    combo.insertItem(0, "Текущая модель (не сохранена)", None)
             if select_id is not None:
                 index = combo.findData(select_id)
+                if index >= 0:
+                    combo.setCurrentIndex(index)
+            elif combo is self.cmb_eval_model and select_session is not None:
+                index = combo.findData(select_session)
                 if index >= 0:
                     combo.setCurrentIndex(index)
             combo.blockSignals(False)
@@ -423,27 +590,25 @@ class ModelTabMixin:
                     binary=bool(record.get("binary", True)))
                 self._prepare_thresholds_from(record)
                 self._eval_threshold_value = self._eval_threshold()
+        self._refresh_stage_hints()
         self.show_eval_model()
         self.show_saved_model()
         self._fill_eval_compare(models)
         self._build_eval_charts()
 
+    def _is_session_compatible(self, model: dict, classification: bool) -> bool:
+        """Совпадает ли запомненная модель с текущим типом задачи."""
+        is_cls = str(model.get("algo", "")) in CLS_ALGOS or bool(
+            model.get("classes"))
+        return is_cls == classification
+
     def _show_model(self, result: dict) -> None:
-        """Результат обучения на вкладке «Модель»: важность и график."""
+        """Результат обучения на вкладке «Модель»: график важности.
+
+        Таблица весов здесь не дублируется: она есть на вкладке
+        «Интерпретация», а слева внизу остаётся только график на всю ширину.
+        """
         is_tree = bool(result.get("is_tree"))
-        self.lbl_weights.setText("Важность признаков" if is_tree
-                                 else "Веса модели")
-
-        table = self.tbl_weights
-        table.setHorizontalHeaderItem(
-            1, QTableWidgetItem("Важность" if is_tree else "Коэффициент"))
-        coefs = result["coefs"]
-        table.setRowCount(len(coefs))
-        for r, row in coefs.iterrows():
-            table.setItem(r, 0, QTableWidgetItem(str(row["Фактор"])))
-            table.setItem(r, 1, QTableWidgetItem(f"{row['Коэффициент']:.4f}"))
-            table.setItem(r, 2, QTableWidgetItem(f"{row['Вклад, %']:.1f}"))
-
         self.model_gallery.show_single(
             plots.coef_bar(result["coefs"],
                            "Важность признаков" if is_tree

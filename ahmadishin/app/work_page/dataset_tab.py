@@ -16,23 +16,66 @@ from .helpers import _clean_factors, _fill_table
 
 
 class DatasetTabMixin:
+    def _reset_task_state(self) -> None:
+        """Полностью очищает состояние этапов «Факторы/Модель/Оценка»."""
+        self._factors_loaded = False
+        self._auto_chosen = []
+        self._base_df = None
+        self._base_factors = []
+        self._encoded_groups = {}
+        self._encoded_label = ""
+        self._expanded_groups = set()
+        self._cv_results = []
+        self._session_models = []
+        self._prep_history = []
+        self._prep_log = []
+        self._fill_selected = None
+        self._model_result = None
+        self._coef_result = None
+        self._eval_threshold_value = None
+        self._eval_locked = False
+        # Исходные данные: подготовка (удалённые столбцы/строки, пропуски)
+        # отменяется, чтобы факторы новой цели были в полном наборе.
+        if self.state.raw_df is not None:
+            self.state.df = self.state.raw_df.copy()
+        self.state.factors = []
+        self.ed_model_name.clear()
+        self._reset_table(self.tbl_metrics)
+        self._reset_table(self.tbl_confusion)
+        self._reset_table(self.tbl_predictions)
+        # У таблицы вкладов факторов сохраняем заголовки и ширины колонок:
+        # очищаем только строки, иначе после сброса она остаётся без колонок
+        # и выглядит пустым прямоугольником.
+        self.tbl_interp_weights.setRowCount(0)
+        self._reset_table(self.tbl_interp_metrics)
+        # У чек-листа гипотез сохраняем заголовки и ширины колонок.
+        self.tbl_interp_hypotheses.setRowCount(0)
+        self._reset_table(self.tbl_split_coverage)
+        self._reset_table(self.tbl_compare)
+        if hasattr(self, "lbl_result_threshold"):
+            self.lbl_result_threshold.setText("")
+        if hasattr(self, "interp_gallery"):
+            self.interp_gallery.clear()
+        if hasattr(self, "model_gallery"):
+            self.model_gallery.show_message(
+                "График коэффициентов появится после обучения модели")
+        if hasattr(self, "eval_gallery"):
+            self.eval_gallery.clear()
+        if hasattr(self, "lbl_eval_formula"):
+            self.lbl_eval_formula.setText("")
+            self._eval_formula_tooltips = {}
+        if hasattr(self, "evalStackOuter") and hasattr(self, "_sync_eval_stack"):
+            self._sync_eval_stack()
+        self._fill_candidates_table()
+        self._fill_candidates_chart()
+        self.modelStack.setCurrentWidget(self.page_train)
+
     def refresh(self) -> None:
-        if self.state.dataset_id != self._factors_dataset:
-            self._factors_dataset = self.state.dataset_id
-            self._factors_loaded = False
-            self._auto_chosen = []
-            self._base_df = None
-            self._base_factors = []
-            self._encoded_groups = {}
-            self._encoded_label = ""
-            self._expanded_groups = set()
-            self._cv_results = []
-            self._prep_history = []
-            self._prep_log = []
-            self._fill_selected = None
-            self._fill_candidates_table()
-            self._fill_candidates_chart()
-            self.modelStack.setCurrentWidget(self.page_train)
+        key = (self.state.dataset_id, self.state.task_id, self.state.target,
+               getattr(self.state, "task_type", ""))
+        if key != getattr(self, "_factors_dataset", None):
+            self._factors_dataset = key
+            self._reset_task_state()
         self.lbl_target.setText(f"Цель: {self.state.target or '-'}")
         self._sync_task_type()
         self._refresh_dataset()
@@ -223,8 +266,8 @@ class DatasetTabMixin:
                      "• Смотрите macro-F1 и recall по каждому классу.<br>"
                      "• Классы с единицами объектов на тесте не оцениваются "
                      "устойчиво: их стоит объединить или добрать данные.<br>"
-                     "• При обучении включите «Учитывать дисбаланс классов» "
-                     "на вкладке «Модели».")
+                     "• Отметьте «Учитывать дисбаланс классов» здесь или на "
+                     "вкладке «Модели».")
         else:
             text += "Заметного дисбаланса нет (порог 2:1)."
         self.lbl_eda_balance_summary.setText(text)
@@ -242,7 +285,8 @@ class DatasetTabMixin:
         target = self.state.target
         objects = ([target] if target else []) + [
             c for c in columns if c != target]
-        for combo, items in ((self.cmb_group_feature, columns),
+        group_features = self._group_features(df, target)
+        for combo, items in ((self.cmb_group_feature, group_features),
                              (self.cmb_h_object, objects)):
             combo.blockSignals(True)
             current = combo.currentText()
@@ -254,15 +298,37 @@ class DatasetTabMixin:
                     combo.setCurrentIndex(idx)
             combo.blockSignals(False)
 
-        if target:
-            idx = self.cmb_group_feature.findText(target)
-            if idx >= 0:
-                self.cmb_group_feature.setCurrentIndex(idx)
-
         self._fill_factors_table(df)
         self._refresh_encoded_label()
         self._fill_metrics_table()
         self._refresh_hypotheses()
+
+    def _group_features(self, df: pd.DataFrame, target: str | None) -> list[str]:
+        """Факторы, по которым group_means реально строит «средние по группам»."""
+        features: list[str] = []
+        y = (pd.to_numeric(df[target], errors="coerce")
+             if target and target in df.columns else None)
+        for col in df.columns:
+            name = str(col)
+            if target and name == str(target):
+                continue
+            try:
+                series = df[col]
+                if int(series.dropna().nunique()) < 2:
+                    continue
+                parts = self._feature_groups(series)
+                if int(parts.dropna().nunique()) < 2:
+                    continue
+                if y is not None:
+                    # Как в group_means: только строки с числовой целью и
+                    # непустым фактором должны дать >= 2 групп.
+                    mask = y.notna() & parts.notna()
+                    if int(parts[mask].astype(str).nunique()) < 2:
+                        continue
+            except Exception:
+                continue
+            features.append(name)
+        return features
 
     def _render(self, key: str, col: str, target: str) -> tuple[bytes, str]:
         df = self.state.df

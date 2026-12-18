@@ -9,6 +9,7 @@ import pandas as pd
 class AppState:
     db: object
     df: pd.DataFrame | None = None
+    raw_df: pd.DataFrame | None = None
     source_path: str = ""
     separator: str = ""
     encoding: str = ""
@@ -26,6 +27,9 @@ class AppState:
 
     def reset(self, df, source_path: str, separator: str, encoding: str) -> None:
         self.df = df
+        # Исходный снимок датасета: при смене цели или типа задачи рабочая
+        # страница возвращается к нему, а не к данным после подготовки.
+        self.raw_df = df.copy()
         self.source_path = source_path
         self.separator = separator
         self.encoding = encoding

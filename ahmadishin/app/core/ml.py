@@ -1,5 +1,7 @@
 ﻿from __future__ import annotations
 
+from html import escape
+
 import numpy as np
 import pandas as pd
 from scipy import stats
@@ -778,7 +780,8 @@ def encode_factors(df: pd.DataFrame, factors: list[str], encoder: str,
     y = pd.to_numeric(df[target], errors="coerce") if target in df.columns else None
     if encoder == "Target" and y is None:
         encoder = "Ordinal"
-    encoded, _means, _fallback, _cats = _encode(df, factors, categorical, encoder, y)
+    encoded, _means, _fallback, _cats, _tops, _encoders = _encode(
+        df, factors, categorical, encoder, y)
 
     groups: dict[str, list[str]] = {}
     ordered = sorted(factors, key=len, reverse=True)
@@ -813,12 +816,22 @@ def _encode(df: pd.DataFrame, factors: list[str], categorical: list[str],
             encoder: str, y_fit: pd.Series | None = None,
             means: dict[str, pd.Series] | None = None,
             fallback: float | None = None,
-            categories: dict[str, list[str]] | None = None
-            ) -> tuple[pd.DataFrame, dict[str, pd.Series], float, dict[str, list[str]]]:
-    """Кодирует факторы; при Target-кодировании средние берутся из обучающей части."""
+            categories: dict[str, list[str]] | None = None,
+            tops: dict[str, list[str]] | None = None,
+            encoders: dict[str, str] | None = None
+            ) -> tuple[pd.DataFrame, dict[str, pd.Series], float,
+                       dict[str, list[str]], dict[str, list[str]],
+                       dict[str, str]]:
+    """Кодирует факторы; при Target-кодировании средние берутся из обучающей части.
+
+    Возвращает также состояние кодирования (means/fallback/categories/tops/
+    encoders), чтобы повторить преобразование на новых данных.
+    """
     parts = {}
     fitted: dict[str, pd.Series] = {}
     fitted_categories: dict[str, list[str]] = {}
+    fitted_tops: dict[str, list[str]] = {}
+    fitted_encoders: dict[str, str] = {}
 
     if fallback is None:
         fallback = float(np.nanmean(y_fit.to_numpy(dtype=float))) if y_fit is not None else 0.0
@@ -831,10 +844,13 @@ def _encode(df: pd.DataFrame, factors: list[str], categorical: list[str],
         if col not in categorical:
             continue
         series = as_text(df[col])
-        if encoder == "Target" and series.nunique() > MAX_CATEGORIES:
+        if encoders and col in encoders:
+            encoder_here = encoders[col]
+        elif encoder == "Target" and series.nunique() > MAX_CATEGORIES:
             encoder_here = "Ordinal"
         else:
             encoder_here = encoder
+        fitted_encoders[col] = encoder_here
 
         if encoder_here == "Ordinal":
             order = (categories or {}).get(col)
@@ -860,13 +876,24 @@ def _encode(df: pd.DataFrame, factors: list[str], categorical: list[str],
             for bit, values in _binary_columns(codes, width).items():
                 parts[f"{col}_бит{bit}"] = values
         else:
-            top = series.value_counts().head(MAX_CATEGORIES).index
+            top = (tops or {}).get(col)
+            if top is None:
+                top = list(series.value_counts().head(MAX_CATEGORIES).index)
+                fitted_tops[col] = top
+            # Набор категорий фиксируем по train: иначе на одной строке
+            # get_dummies построит колонки только для её значений и все
+            # остальные dummy-столбцы получат нули.
+            order = [str(v) for v in top]
             grouped = series.where(series.isin(top), other="прочее")
-            dummies = pd.get_dummies(grouped, prefix=col, drop_first=True, dtype=float)
+            categorical_values = pd.Categorical(
+                grouped, categories=[*order, "прочее"])
+            dummies = pd.get_dummies(categorical_values, prefix=col,
+                                     drop_first=True, dtype=float)
             for name in dummies.columns:
                 parts[name] = dummies[name].to_numpy()
 
-    return pd.DataFrame(parts), fitted, fallback, fitted_categories
+    return (pd.DataFrame(parts), fitted, fallback, fitted_categories,
+            fitted_tops, fitted_encoders)
 
 
 def _fit_pipeline(frames: dict[str, pd.DataFrame], y_train: pd.Series,
@@ -875,14 +902,14 @@ def _fit_pipeline(frames: dict[str, pd.DataFrame], y_train: pd.Series,
                   tree_params: dict | None = None,
                   balanced: bool = False):
     """Кодирует все части по статистикам train, масштабирует и обучает модель."""
-    X_train_enc, means, fallback, cats = _encode(frames["train"], factors, categorical,
-                                                 encoder, y_train)
+    (X_train_enc, means, fallback, cats, tops,
+     encoders) = _encode(frames["train"], factors, categorical, encoder, y_train)
     encoded = {}
     for name, frame in frames.items():
         if name == "train":
             continue
-        part, _, _, _ = _encode(frame, factors, categorical, encoder, None, means,
-                                fallback, cats)
+        part, _, _, _, _, _ = _encode(frame, factors, categorical, encoder, None,
+                                      means, fallback, cats, tops, encoders)
         encoded[name] = part.reindex(columns=X_train_enc.columns, fill_value=0.0)
 
     keep = [c for c in X_train_enc.columns if X_train_enc[c].std(ddof=0) > 0]
@@ -910,7 +937,26 @@ def _fit_pipeline(frames: dict[str, pd.DataFrame], y_train: pd.Series,
         kwargs["class_weight"] = "balanced"
     model = algo_cls(**kwargs)
     model.fit(matrices["train"], y_train.to_numpy(dtype=float))
-    return model, keep, matrices
+
+    # Всё, что нужно повторить предсказание на новых данных, кроме самой модели:
+    # порядок факторов, состояние кодирования, список колонок и скейлер.
+    artifact = {
+        "model": model,
+        "scaler": scaler,
+        "scaler_name": scaler_name,
+        "algo": algo,
+        "tree_params": tree_params,
+        "factors": list(factors),
+        "categorical": list(categorical),
+        "encoder": encoder,
+        "keep": list(keep),
+        "means": {k: v.to_dict() for k, v in means.items()},
+        "fallback": float(fallback),
+        "categories": {k: list(v) for k, v in cats.items()},
+        "tops": {k: list(v) for k, v in tops.items()},
+        "encoders": dict(encoders),
+    }
+    return model, keep, matrices, artifact
 
 
 def _metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, float]:
@@ -1156,6 +1202,626 @@ def build_thresholds(proba: np.ndarray, limit: int = THRESHOLD_MAX_POINTS,
                                      for p in picks]))
     thresholds = {0.5, *(round(float(v), 4) for v in unique)}
     return sorted(thresholds)
+
+
+def _display_names(artifact: dict, keep: list[str]) -> dict[str, str]:
+    """Имя колонки для формулы: исходный фактор или «фактор[значение]»."""
+    factors = [str(f) for f in (artifact.get("factors") or [])]
+    known = set(factors)
+    ordered = sorted(factors, key=len, reverse=True)
+    names: dict[str, str] = {}
+    for name in keep:
+        if name in known:
+            names[name] = name
+            continue
+        source = next((f for f in ordered if name.startswith(f + "_")), "")
+        if not source:
+            names[name] = name
+            continue
+        suffix = name[len(source) + 1:]
+        names[name] = f"{source}[{suffix}]"
+    return names
+
+
+def predict_with_artifact(artifact: dict, values: dict, threshold: float | None = None) -> dict:
+    """Предсказание по сохранённому артефакту (модель + состояние кодирования).
+
+    values - словарь «фактор -> введённое значение» (строка или число).
+    Возвращает {"value": ..., "proba": [...], "probability": ...}:
+    для регрессии - число, для классификации - метка класса (или
+    «ниже порога» для многокласса, если уверенность ниже порога).
+    """
+    factors = list(artifact.get("factors") or [])
+    if not factors:
+        raise ValueError("В артефакте модели не сохранён список факторов.")
+    row = {f: values.get(f, "") for f in factors}
+    frame = pd.DataFrame([row], columns=factors)
+    categorical = list(artifact.get("categorical") or [])
+    encoder = artifact.get("encoder", "One-Hot")
+    means = {k: pd.Series(v) for k, v in (artifact.get("means") or {}).items()}
+    fallback = artifact.get("fallback", 0.0)
+    cats = artifact.get("categories") or {}
+    tops = artifact.get("tops") or {}
+    encoders = artifact.get("encoders") or {}
+
+    encoded, _, _, _, _, _ = _encode(
+        frame, factors, categorical, encoder, None,
+        means, fallback, cats, tops, encoders)
+    keep = list(artifact.get("keep") or [])
+    if not keep:
+        raise ValueError("В артефакте модели не сохранён список признаков.")
+    encoded = encoded.reindex(columns=keep, fill_value=0.0).fillna(0.0)
+    raw = encoded.to_numpy(dtype=float)
+    names = _display_names(artifact, keep)
+    features = {names.get(name, name): float(raw[0, i])
+                for i, name in enumerate(keep)}
+    matrix = raw
+    scaler = artifact.get("scaler")
+    if scaler is not None:
+        matrix = scaler.transform(matrix)
+    model = artifact.get("model")
+    if model is None:
+        raise ValueError("В артефакте отсутствует обученная модель.")
+
+    task = artifact.get("task", "Регрессия")
+    if task != "Классификация":
+        return {"value": float(model.predict(matrix)[0]),
+                "probability": None, "proba": None,
+                "features": features}
+
+    classes = [str(c) for c in (artifact.get("classes") or [])]
+    binary = bool(artifact.get("binary", True))
+    if threshold is None:
+        threshold = 0.5
+    proba = class_probabilities(model, matrix)
+    if proba is None:
+        idx = int(model.predict(matrix)[0])
+        return {"value": classes[idx] if idx < len(classes) else str(idx),
+                "probability": None, "proba": None,
+                "features": features}
+    proba_row = np.asarray(proba, dtype=float)[0]
+    if binary and len(proba_row) >= 2:
+        probability = float(proba_row[1])
+        value = classes[1] if probability >= float(threshold) else (
+            classes[0] if classes else "0")
+    else:
+        probability = float(proba_row.max())
+        if probability >= float(threshold):
+            idx = int(np.argmax(proba_row))
+            value = classes[idx] if idx < len(classes) else str(idx)
+        else:
+            value = "ниже порога"
+    return {"value": value, "probability": probability,
+            "proba": [float(v) for v in proba_row],
+            "features": features}
+
+
+def _scaler_affine(scaler, n: int) -> tuple[np.ndarray, np.ndarray]:
+    """Преобразование скейлера в вид x * a + b по каждому признаку."""
+    if scaler is None:
+        return np.ones(n), np.zeros(n)
+    if hasattr(scaler, "mean_") and hasattr(scaler, "scale_"):
+        s = np.asarray(scaler.scale_, dtype=float)
+        s = np.where(s == 0, 1.0, s)
+        return 1.0 / s, -np.asarray(scaler.mean_, dtype=float) / s
+    if hasattr(scaler, "min_") and hasattr(scaler, "scale_"):
+        return (np.asarray(scaler.scale_, dtype=float),
+                np.asarray(scaler.min_, dtype=float))
+    if hasattr(scaler, "center_") and hasattr(scaler, "scale_"):
+        s = np.asarray(scaler.scale_, dtype=float)
+        s = np.where(s == 0, 1.0, s)
+        return 1.0 / s, -np.asarray(scaler.center_, dtype=float) / s
+    return np.ones(n), np.zeros(n)
+
+
+def _column_sources(artifact: dict, keep: list[str]) -> dict[str, str]:
+    """К какому исходному фактору относится колонка после кодирования.
+
+    Числовая колонка совпадает с фактором; One-Hot/битовая - «фактор_...».
+    """
+    factors = [str(f) for f in (artifact.get("factors") or [])]
+    known = set(factors)
+    ordered = sorted(factors, key=len, reverse=True)
+    sources: dict[str, str] = {}
+    for name in keep:
+        if name in known:
+            sources[name] = name
+            continue
+        source = next((f for f in ordered if name.startswith(f + "_")), name)
+        sources[name] = source
+    return sources
+
+
+def linear_formula(artifact: dict) -> dict:
+    """Линейная формула модели, сгруппированная по исходным факторам.
+
+    Коэффициенты модели относятся к закодированным и масштабированным
+    признакам. Здесь они пересчитываются обратно в масштаб исходных факторов,
+    а One-Hot/битовые колонки сворачиваются в один пункт на исходный фактор -
+    так видно, какой из вводимых пользователем факторов влияет сильнее.
+
+    Для категориального фактора дополнительно считается вклад каждой
+    категории (``categories``) - он нужен для подсказки в формуле. Сила
+    фактора - разброс вкладов по категориям (для числового - |вес|),
+    поэтому факторы отсортированы по реальному влиянию, а не по одному весу.
+    """
+    model = artifact.get("model")
+    task = artifact.get("task", "Регрессия")
+    target = str(artifact.get("target", "") or "")
+    classes = [str(c) for c in (artifact.get("classes") or [])]
+    binary = bool(artifact.get("binary", True))
+    keep = [str(k) for k in (artifact.get("keep") or [])]
+    info = {"applicable": False, "task": task, "target": target,
+            "classes": classes, "binary": binary, "equations": [],
+            "reason": ""}
+    if model is None or not hasattr(model, "coef_"):
+        info["reason"] = ("Модель - дерево решений: предсказание строится по "
+                          "правилам дерева, линейная формула не применима.")
+        return info
+
+    coef = np.asarray(model.coef_, dtype=float)
+    intercept = (np.asarray(model.intercept_, dtype=float)
+                 if hasattr(model, "intercept_") else np.zeros(1))
+    n = len(keep)
+    a, b = _scaler_affine(artifact.get("scaler"), n)
+    if coef.ndim == 1:
+        rows = [coef]
+        base = [float(intercept.ravel()[0]) if intercept.size else 0.0]
+    else:
+        rows = [coef[i] for i in range(coef.shape[0])]
+        base = [float(intercept.ravel()[i]) if i < intercept.size else 0.0
+                for i in range(coef.shape[0])]
+
+    names = _display_names(artifact, keep)
+    sources = _column_sources(artifact, keep)
+    categorical = set(artifact.get("categorical") or [])
+    encoders = artifact.get("encoders") or {}
+    # Значения внутренних кодов категорий (Ordinal/Бинарное) и сглаженные
+    # средние (Target) нужны, чтобы перевести вес закодированной колонки
+    # обратно в вклад выбранной пользователем категории.
+    categories = artifact.get("categories") or {}
+    tops = artifact.get("tops") or {}
+    means = {str(k): dict(v) for k, v in (artifact.get("means") or {}).items()}
+
+    def build_groups(row, base0) -> tuple[float, list[dict]]:
+        weights = row * a
+        b0 = base0 + float(np.dot(row, b))
+        ordered: dict[str, dict] = {}
+        for j, column in enumerate(keep):
+            source = sources.get(column, column)
+            group = ordered.setdefault(source, {
+                "name": source,
+                "kind": "categorical" if source in categorical else "numeric",
+                "encoder": encoders.get(source, artifact.get("encoder", "")),
+                "items": [],
+            })
+            group["items"].append((names.get(column, column), float(weights[j])))
+        groups = []
+        for group in ordered.values():
+            items = group["items"]
+            rep = max(items, key=lambda item: abs(item[1]))
+            values = [w for _, w in items]
+            group["rep_display"] = rep[0]
+            group["max_abs"] = abs(rep[1])
+            group["min_w"] = min(values)
+            group["max_w"] = max(values)
+            if group["kind"] == "categorical":
+                group["categories"] = _category_contributions(
+                    group, categories, tops, means)
+                if group["categories"]:
+                    cat_values = [c["weight"] for c in group["categories"]]
+                    group["min_w"] = min(cat_values)
+                    group["max_w"] = max(cat_values)
+            groups.append(group)
+        for group in groups:
+            if group["kind"] == "categorical":
+                # Разброс вкладов показывает, насколько фактор различает
+                # категории; это честнее одиночного максимального веса.
+                group["spread"] = group["max_w"] - group["min_w"]
+                group["strength"] = group["spread"]
+            else:
+                group["spread"] = 0.0
+                group["strength"] = group["max_abs"]
+        groups.sort(key=lambda g: g["strength"], reverse=True)
+        return b0, groups
+
+    equations = []
+    if task == "Классификация" and not binary and len(rows) > 1:
+        for k, row in enumerate(rows):
+            b0, groups = build_groups(row, base[k])
+            title = classes[k] if k < len(classes) else f"класс {k}"
+            equations.append({"title": f"z({title})", "intercept": b0,
+                              "groups": groups, "class_label": title})
+    else:
+        b0, groups = build_groups(rows[0], base[0])
+        title = target if task != "Классификация" else "z"
+        class_label = (classes[1] if (task == "Классификация"
+                                      and binary and len(classes) > 1) else "")
+        equations.append({"title": title or "y", "intercept": b0,
+                          "groups": groups, "class_label": class_label})
+    info["applicable"] = True
+    info["equations"] = equations
+    return info
+
+
+def _fmt_weight(weight: float) -> str:
+    value = abs(float(weight))
+    if value == 0 or value >= 1e-4:
+        return f"{value:.4f}"
+    return f"{value:.3g}"
+
+
+def _categorical_suffix(display: str, source: str) -> str:
+    """Подпись выбранной категории для One-Hot/битового признака."""
+    for prefix in (source + "_", source):
+        if display.startswith(prefix) and len(display) > len(prefix):
+            rest = display[len(prefix):]
+            if rest.startswith("[") and rest.endswith("]"):
+                rest = rest[1:-1]
+            elif rest.startswith("="):
+                rest = rest[1:]
+            else:
+                continue
+            if rest.startswith("бит"):
+                return f"бит {rest[3:]}"
+            return rest
+    return display
+
+
+def _demo_weight(name: str, low: float, high: float) -> float:
+    """Одно «представительное» число для категориального фактора.
+
+    Настоящий вес категориального фактора зависит от выбранной категории
+    (диапазон low..high). Для наглядной формулы показываем одно значение из
+    этого диапазона - детерминированно, чтобы текст не менялся между
+    перерисовками. На расчёт оно не влияет: при подстановке значений
+    используется реальный вес активной категории.
+    """
+    if high < low:
+        low, high = high, low
+    seed = sum((i + 1) * ord(ch) for i, ch in enumerate(str(name)))
+    frac = (seed % 1000) / 1000.0
+    return low + frac * (high - low)
+
+
+def _category_contributions(group: dict,
+                            categories: dict, tops: dict,
+                            means: dict) -> list[dict]:
+    """Вклад каждой категории фактора в единицах итоговой формулы.
+
+    Веса категорий уже пересчитаны в масштаб исходных факторов в
+    ``group["items"]``. Здесь они раскладываются по категориям с учётом
+    выбранного кодирования:
+
+    - One-Hot: вес dummy-колонки; базовая категория (drop_first) = 0;
+    - Ordinal: вес × внутренний номер категории (0, 1, 2, ...);
+    - Target: вес × сглаженное среднее категории;
+    - Бинарное: сумма вес_бита × бит для кода категории.
+
+    Возвращает список словарей ``{"label", "weight", "base"}`` в порядке
+    категорий, как их видит пользователь.
+    """
+    name = group["name"]
+    encoder = group["encoder"]
+    items = group["items"]
+    weights = dict(items)
+
+    def label_of(value: str) -> str:
+        return str(value)
+
+    rows: list[dict] = []
+    if encoder == "Ordinal":
+        order = [str(v) for v in (categories.get(name) or [])]
+        if not order:
+            return rows
+        weight = items[0][1] if items else 0.0
+        for pos, category in enumerate(order):
+            rows.append({"label": label_of(category),
+                         "weight": weight * pos, "base": pos == 0})
+        return rows
+    if encoder == "Target":
+        table = means.get(name) or {}
+        order = list(table.keys())
+        if not order:
+            return rows
+        weight = items[0][1] if items else 0.0
+        for category in order:
+            value = float(table.get(category, 0.0) or 0.0)
+            rows.append({"label": label_of(category),
+                         "weight": weight * value, "base": False})
+        return rows
+    if encoder == "Бинарное":
+        order = [str(v) for v in (categories.get(name) or [])]
+        if not order:
+            return rows
+        bit_weights: dict[int, float] = {}
+        for display, weight in items:
+            suffix = _categorical_suffix(display, name)
+            if suffix.startswith("бит "):
+                try:
+                    bit_weights[int(suffix[4:])] = weight
+                except ValueError:
+                    continue
+        width = max(bit_weights) + 1 if bit_weights else 0
+        for pos, category in enumerate(order):
+            contribution = 0.0
+            for bit in range(width):
+                if (pos >> bit) & 1:
+                    contribution += bit_weights.get(bit, 0.0)
+            rows.append({"label": label_of(category),
+                         "weight": contribution, "base": pos == 0})
+        return rows
+
+    # One-Hot (по умолчанию): одна dummy-колонка на категорию из tops.
+    order = [str(v) for v in (tops.get(name) or [])]
+    if not order:
+        return rows
+    by_suffix: dict[str, float] = {}
+    for display, weight in items:
+        by_suffix[_categorical_suffix(display, name)] = weight
+    base_label = order[0]
+    rows.append({"label": base_label, "weight": 0.0, "base": True})
+    for category in order[1:]:
+        rows.append({"label": category,
+                     "weight": by_suffix.get(category, 0.0), "base": False})
+    if "прочее" in by_suffix and "прочее" not in order:
+        rows.append({"label": "прочее", "weight": by_suffix["прочее"],
+                     "base": False})
+    return rows
+
+
+def _extremes(group: dict) -> tuple[str, float, str, float]:
+    """Самый положительный и самый отрицательный вклад среди категорий."""
+    rows = group.get("categories") or []
+    if not rows:
+        return "", group["max_w"], "", group["min_w"]
+    hi = max(rows, key=lambda item: item["weight"])
+    lo = min(rows, key=lambda item: item["weight"])
+    return hi["label"], hi["weight"], lo["label"], lo["weight"]
+
+
+def _short(text: str, limit: int = 18) -> str:
+    """Обрезает длинную подпись категории по середине."""
+    text = str(text)
+    if len(text) <= limit:
+        return text
+    left = (limit - 1) // 2
+    right = limit - 1 - left
+    return text[:left] + "…" + text[-right:]
+
+
+def _categorical_text(group: dict) -> str:
+    """Символическая запись категориального фактора: крайние + размах."""
+    hi_label, hi_w, lo_label, lo_w = _extremes(group)
+    if not hi_label and not lo_label:
+        return f"{group['name']} [категориальный]"
+    return (f"{group['name']} [{_short(lo_label)} {lo_w:+.2f} … "
+            f"{_short(hi_label)} {hi_w:+.2f}]")
+
+
+def _group_contribution(group: dict,
+                        features: dict | None) -> tuple[float, str, float]:
+    """Вклад исходного фактора, его запись в формуле и знак для отображения.
+
+    Без features - символическая запись (числовой фактор: вес*имя,
+    категориальный: крайние категории и размах вместо одного веса).
+    С features - реальный вклад при введённых значениях (для One-Hot
+    берётся активная категория).
+    """
+    name = group["name"]
+    items = group["items"]
+    is_split = any(display != name for display, _ in items)
+    if not is_split:
+        # Числовой фактор или Ordinal/Target: одна колонка = сам фактор.
+        weight = items[0][1]
+        if features is None:
+            return 0.0, f"{_fmt_weight(weight)}*{name}", weight
+        value = float(features.get(name, 0.0) or 0.0)
+        if abs(value) <= 1e-12:
+            return 0.0, "", 0.0
+        return weight * value, f"{_fmt_weight(weight)}*{name} ({value:.4g})", weight
+
+    if features is None:
+        if group.get("kind") == "categorical" and group.get("categories"):
+            hi_label, hi_w, _lo_label, _lo_w = _extremes(group)
+            return 0.0, _categorical_text(group), hi_w
+        weight = _demo_weight(name, group["min_w"], group["max_w"])
+        return 0.0, f"{_fmt_weight(weight)}*{name}", weight
+    active = []
+    for display, weight in items:
+        value = float(features.get(display, 0.0) or 0.0)
+        if abs(value) > 1e-12:
+            active.append((display, weight, value))
+    if not active:
+        # Выбрана базовая категория One-Hot (drop_first): все dummy = 0.
+        return 0.0, f"{name} [базовая категория]", 0.0
+    total = sum(weight * value for _, weight, value in active)
+    parts = []
+    for display, weight, _value in active:
+        suffix = _categorical_suffix(display, name)
+        parts.append(f"{_fmt_weight(weight)}*{name} [{suffix}]")
+    return total, "+ ".join(parts), total
+
+
+def _equation_text(equation: dict, features: dict | None = None) -> str:
+    intercept = float(equation["intercept"])
+    head = f"{equation['title']} = "
+    pieces = [f"- {abs(intercept):.4f}" if intercept < 0 else f"{intercept:.4f}"]
+    total = intercept
+    limit = 40
+    shown = 0
+    groups = equation.get("groups") or []
+    for group in groups:
+        contribution, text, sign_weight = _group_contribution(group, features)
+        if not text:
+            continue
+        if shown >= limit:
+            break
+        if features is not None:
+            total += contribution
+        sign = "-" if sign_weight < 0 else "+"
+        pieces.append(f"{sign} {text}")
+        shown += 1
+    text_out = head + " ".join(pieces)
+    rest = len(groups) - shown
+    if rest > 0:
+        text_out += f" + ... (ещё {rest} факт.)"
+    if features is not None:
+        text_out += f" = {total:.4f}"
+    return text_out
+
+
+def format_formula(info: dict, features: dict | None = None,
+                   threshold: float | None = None) -> str:
+    """Строка формулы модели; при features - с подстановкой значений."""
+    if not info.get("applicable"):
+        return info.get("reason") or "Формула не применима."
+    task = info.get("task", "Регрессия")
+    classes = info.get("classes") or []
+    binary = bool(info.get("binary", True))
+    equations = info.get("equations") or []
+    lines: list[str] = []
+
+    if task == "Классификация" and not binary and len(equations) > 1:
+        for equation in equations:
+            lines.append(_equation_text(equation, features))
+        return "\n".join(lines)
+
+    equation = equations[0]
+    lines.append(_equation_text(equation, features))
+    return "\n".join(lines)
+
+
+# --- Формула с подсказками (rich text) -------------------------------------
+
+_TOOLTIP_LIMIT = 40
+
+
+def category_tooltip_html(group: dict, class_title: str = "") -> str:
+    """HTML-подсказка: все категории фактора и их вклад.
+
+    Используется во всплывающей подсказке при наведении на категориальный
+    фрагмент формулы. Показывает всю картину сразу, поэтому сама формула
+    остаётся компактной.
+    """
+    rows = group.get("categories") or []
+    if not rows:
+        return ""
+    rows = sorted(rows, key=lambda item: item["weight"], reverse=True)
+    name = escape(str(group["name"]))
+    encoder = escape(str(group.get("encoder") or "One-Hot"))
+    head = f"<b>{name}</b> · {encoder}"
+    if class_title:
+        head += f" · класс «{escape(str(class_title))}»"
+    shown = rows[: _TOOLTIP_LIMIT]
+    body = []
+    for row in shown:
+        label = escape(str(row["label"]))
+        weight = row["weight"]
+        marker = " (база)" if row.get("base") else ""
+        body.append(
+            f"<tr><td>{label}{marker}</td>"
+            f"<td align='right'><b>{weight:+.4f}</b></td></tr>")
+    rest = len(rows) - len(shown)
+    if rest > 0:
+        body.append(f"<tr><td colspan='2'>… ещё {rest}</td></tr>")
+    table = ("<table cellspacing='0' cellpadding='2'>"
+             + "".join(body) + "</table>")
+    return f"{head}<br>{table}"
+
+
+def _formula_rows(equation: dict, features: dict | None,
+                  limit: int) -> tuple[list[tuple[str, str, str]], dict[str, str], float]:
+    """Строки уравнения: [(знак, фактор_html, подпись_фактора), ...],
+    подсказки и сумма показанных вкладов при подстановке."""
+    tooltips: dict[str, str] = {}
+    rows: list[tuple[str, str, str]] = []
+    total = float(equation["intercept"])
+    groups = equation.get("groups") or []
+    shown = 0
+    for index, group in enumerate(groups):
+        if shown >= limit:
+            break
+        contribution, text, sign_weight = _group_contribution(group, features)
+        if not text:
+            continue
+        sign = "-" if sign_weight < 0 else "+"
+        safe = escape(text)
+        plain = text
+        if group.get("kind") == "categorical" and group.get("categories"):
+            href = f"cat:{id(equation)}:{index}"
+            tooltip = category_tooltip_html(group,
+                                            equation.get("class_label", ""))
+            tooltips[href] = tooltip
+            safe = (f"<a href='{href}' style='color:inherit;"
+                    f"text-decoration:none;'>{safe}</a>")
+        if features is not None:
+            total += contribution
+        rows.append((sign, safe, plain))
+        shown += 1
+    rest = len(groups) - shown
+    if rest > 0:
+        rows.append(("+", f"… ещё {rest} факт.", f"… ещё {rest} факт."))
+    return rows, tooltips, total
+
+
+def _equation_html(equation: dict, features: dict | None,
+                   limit: int) -> tuple[str, dict[str, str]]:
+    """Многострочное HTML-уравнение: заголовок, свободный член, по фактору
+    на строку с выравниванием знаков и факторов в таблице без рамок."""
+    rows, tips, total = _formula_rows(equation, features, limit)
+    title = escape(str(equation["title"]))
+    intercept = float(equation["intercept"])
+    base_sign = "-" if intercept < 0 else "+"
+    base_text = f"{abs(intercept):.4f}"
+    head = f"<tr><td style='padding:0 0 2px 0; white-space:nowrap;'>" \
+           f"<b>{title}</b> = </td>" \
+           f"<td style='padding:0 0 2px 6px;'>{base_sign} {base_text}</td></tr>"
+    body = []
+    for sign, safe, _plain in rows:
+        body.append(
+            f"<tr><td style='padding:0 0 0 18px; white-space:nowrap;"
+            f" text-align:right; vertical-align:top;'>{sign}&nbsp;</td>"
+            f"<td style='padding:0 0 0 4px; vertical-align:top;'>{safe}</td></tr>")
+    if features is not None:
+        body.append(
+            f"<tr><td style='padding:4px 0 0 0;'></td>"
+            f"<td style='padding:4px 0 0 0;'><b>= {total:.4f}</b></td></tr>")
+    table = ("<table cellspacing='0' cellpadding='0' style='border-collapse:collapse;'>"
+             f"{head}{''.join(body)}</table>")
+    return table, tips
+
+
+def formula_html(info: dict, features: dict | None = None,
+                 multi_limit: int = 6,
+                 single_limit: int = 40) -> tuple[str, dict[str, str]]:
+    """HTML-формула с подсказками по категориальным факторам.
+
+    Возвращает (html, подсказки), где подсказки - словарь «href -> HTML».
+    Каждый фактор выводится отдельной строкой с выравниванием по знаку;
+    многокласс - блок на класс с заголовком z(класс), топ-N факторов и
+    подсказками по полному набору весов категорий.
+    """
+    if not info.get("applicable"):
+        reason = escape(info.get("reason") or "Формула не применима.")
+        return reason, {}
+    task = info.get("task", "Регрессия")
+    binary = bool(info.get("binary", True))
+    equations = info.get("equations") or []
+
+    is_multi = task == "Классификация" and not binary and len(equations) > 1
+    html_lines: list[str] = []
+    all_tips: dict[str, str] = {}
+    if is_multi:
+        for equation in equations:
+            table, tips = _equation_html(equation, features, multi_limit)
+            all_tips.update(tips)
+            html_lines.append(table)
+        return "<br>".join(html_lines), all_tips
+
+    table, tips = _equation_html(equations[0], features, single_limit)
+    all_tips.update(tips)
+    return table, all_tips
 
 
 def recompute_at_threshold(predictions: list[dict], classes: list[str],
@@ -1419,6 +2085,60 @@ def _ensure_class_coverage(parts: dict[str, tuple[pd.DataFrame, pd.Series]]) -> 
 
 SPLIT_MODES = ("Стратификация", "Без стратификации", "По порядку")
 
+MIN_TEST_OBJECTS = 10
+MIN_VAL_OBJECTS = 10
+
+
+def split_limits(n_rows: int) -> dict:
+    """Допустимые доли нарезки в зависимости от размера датасета.
+
+    Маленькому датасету нельзя отдавать под тест/валидацию большой процент:
+    выборки получаются слишком короткими, и оценка теряет смысл. Возвращает
+    максимальные доли test/val и минимальное число объектов в них.
+    """
+    n = max(1, int(n_rows))
+    if n < 200:
+        max_test, max_val = 0.10, 0.10
+    elif n < 500:
+        max_test, max_val = 0.20, 0.15
+    elif n < 2000:
+        max_test, max_val = 0.30, 0.20
+    else:
+        max_test, max_val = 0.40, 0.25
+    # Минимум объектов не должен превышать физически возможное при max-доле:
+    # иначе маленький датасет нельзя было бы нарезать вообще.
+    min_test = max(3, min(50, int(round(n * 0.06))))
+    min_val = max(3, min(40, int(round(n * 0.04))))
+    min_test = max(0, min(min_test, int(n * max_test)))
+    min_val = max(0, min(min_val, int(n * max_val)))
+    return {
+        "rows": n,
+        "max_test": max_test,
+        "max_val": max_val,
+        "min_test": min(min_test, max(0, n - 2)),
+        "min_val": min(min_val, max(0, n - 2)),
+        "test_range": (min_test / n, max_test),
+        "val_range": (min_val / n, max_val),
+    }
+
+
+def split_limits_text(n_rows: int) -> str:
+    """Подсказка для формы: какой процент нарезки допустим."""
+    limits = split_limits(n_rows)
+    n = max(1, int(limits["rows"]))
+    lo_test = limits["min_test"] / n * 100
+    lo_val = limits["min_val"] / n * 100
+    text = (f"Данные: {n} строк. Test: {lo_test:.0f}–{limits['max_test'] * 100:.0f} %, "
+            f"валидация: {lo_val:.0f}–{limits['max_val'] * 100:.0f} %")
+    if limits["min_test"]:
+        text += (f" (не менее {limits['min_test']} и {limits['min_val']} "
+                 "объектов).")
+    else:
+        text = (f"Данные: {n} строк. Test: до {limits['max_test'] * 100:.0f} %, "
+                f"валидация: до {limits['max_val'] * 100:.0f} % "
+                "(данных слишком мало для надёжного теста).")
+    return text
+
 
 def default_positive_class(labels: list[str]) -> str:
     """Класс, который считается положительным (1) по умолчанию.
@@ -1465,9 +2185,37 @@ def split_parts(df: pd.DataFrame, target: str, factors: list[str],
     mask = y_all.notna()
     data, y_all = data[mask], y_all[mask]
 
+    # Ограничение нарезки по размеру датасета: маленькому датасету нельзя
+    # отдавать под тест/валидацию большой процент.
+    total_rows = len(y_all)
+    limits = split_limits(total_rows)
+    test_share = max(0.0, 1.0 - train_share - val_share)
+    if test_share > limits["max_test"] + 1e-9:
+        raise ValueError(
+            f"Датасет из {total_rows} строк: доля test не должна превышать "
+            f"{limits['max_test'] * 100:.0f} % (сейчас {test_share * 100:.0f} %). "
+            "Увеличьте долю train.")
+    if test_share > 0 and total_rows * test_share < limits["min_test"] - 1e-9:
+        raise ValueError(
+            f"Датасет из {total_rows} строк: в test получается менее "
+            f"{limits['min_test']} объектов. Уменьшите долю test.")
+    if val_share > 0:
+        if val_share > limits["max_val"] + 1e-9:
+            raise ValueError(
+                f"Датасет из {total_rows} строк: доля валидации не должна "
+                f"превышать {limits['max_val'] * 100:.0f} % "
+                f"(сейчас {val_share * 100:.0f} %).")
+        if total_rows * val_share < limits["min_val"] - 1e-9:
+            raise ValueError(
+                f"Датасет из {total_rows} строк: в валидации получается менее "
+                f"{limits['min_val']} объектов. Увеличьте долю валидации.")
+
     classification = task == "Классификация"
     sequential = split_mode == "По порядку"
-    if classification:
+    # Требование «каждый класс в каждой выборке» относится только к
+    # стратификации: без неё редкие классы могут не попасть в часть выборок,
+    # и это не повод блокировать разбиение.
+    if classification and split_mode == "Стратификация":
         counts = y_all.astype(str).value_counts()
         # Валидация создаётся только при достаточном остатке после train.
         has_val = val_share > 0 and len(y_all) * (1 - train_share) > 10
@@ -1602,7 +2350,7 @@ def compare_candidates(df: pd.DataFrame, target: str, factors: list[str],
                 raise ValueError("Для hold-out задайте долю валидации больше 0.")
             x_train, y_train = parts["train"]
             x_val, y_val = parts["val"]
-            model, _keep, matrices = _fit_pipeline(
+            model, _keep, matrices, _artifact = _fit_pipeline(
                 {"train": x_train, "val": x_val}, fit_target(y_train), factors,
                 categorical, encoder, scaler_name, algo, tree_params,
                 balanced=balanced,
@@ -1656,7 +2404,7 @@ def compare_candidates(df: pd.DataFrame, target: str, factors: list[str],
                             f"«{algo}»: в фолде отсутствует класс "
                             f"«{item['class']}» ({item['part']}). Уменьшите "
                             "число фолдов или объедините редкие классы.")
-                model, _keep, matrices = _fit_pipeline(
+                model, _keep, matrices, _artifact = _fit_pipeline(
                     {"train": fold_parts["train"][0],
                      "test": fold_parts["test"][0]},
                     fit_target(y_all.iloc[train_idx]), factors, categorical,
@@ -1736,9 +2484,9 @@ def train_model(df: pd.DataFrame, target: str, factors: list[str], algo: str, sc
         frames["val"] = X_val
     if classification and algo not in CLASSIFICATION_ALGOS:
         algo = CLASSIFICATION_ALGOS[0]
-    model, keep, matrices = _fit_pipeline(frames, y_train, factors, categorical, encoder,
-                                          scaler_name, algo, tree_params,
-                                          balanced=balanced and classification)
+    model, keep, matrices, artifact = _fit_pipeline(
+        frames, y_train, factors, categorical, encoder,
+        scaler_name, algo, tree_params, balanced=balanced and classification)
 
     y_np = {"train": np.asarray(y_train)}
     y_np["test"] = np.asarray(y_test)
@@ -1828,6 +2576,12 @@ def train_model(df: pd.DataFrame, target: str, factors: list[str], algo: str, sc
         except ValueError:
             confusion = None
 
+    artifact.update({
+        "task": task,
+        "classes": list(labels) if classification else [],
+        "binary": bool(binary),
+        "target": target,
+    })
     return {
         "algo": algo,
         "task": task,
@@ -1835,6 +2589,7 @@ def train_model(df: pd.DataFrame, target: str, factors: list[str], algo: str, sc
         "tree": tree_params,
         "scaler": scaler_name,
         "encoder": encoder,
+        "artifact": artifact,
         "intercept": 0.0 if (is_tree or classification) else float(model.intercept_),
         "classes": (list(labels) if classification else []),
         "positive_class": (labels[1] if classification and binary

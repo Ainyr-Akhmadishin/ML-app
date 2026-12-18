@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 from PyQt5.QtCore import Qt
+from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
-    QHeaderView, QSizePolicy, QTableWidget, QTableWidgetItem
+    QHeaderView, QSizePolicy, QTableWidget, QTableWidgetItem, QToolTip
 )
 
 from ..core import plots
 from ..core.ml import (
     CLASS_SUMMARY_METRICS, CLASS_COUNT_METRICS, ovr_confusion,
-    class_ovr_metrics, recompute_at_threshold
+    class_ovr_metrics, recompute_at_threshold, linear_formula, formula_html,
+    format_formula
 )
 
 from .helpers import _set_headers
@@ -79,24 +81,63 @@ class EvalTabMixin:
     def _refresh_eval_view(self) -> None:
         """Показывает либо подбор (валидация), либо итог (тест)."""
         source = self._eval_source()
+        classification = getattr(self.state, "task_type", "") == "Классификация"
         if not source:
             self._fill_metrics_table()
-            self._build_eval_charts()
+            self._sync_eval_stack()
+            if not classification or self._eval_locked:
+                self._show_eval_formula()
             return
         self._show_eval_classification(source)
-        if self._eval_locked:
-            self._build_eval_charts()
+        if not classification or self._eval_locked:
+            self._show_eval_formula()
+        self._sync_eval_stack()
 
     def _eval_source(self) -> dict:
-        """Источник для «Оценки»: сохранённая модель или только что обученная."""
-        model_id = self.cmb_eval_model.currentData()
-        if model_id is None and self._model_result:
-            return self._model_result
-        if model_id is not None:
-            record = self.state.db.load_model(model_id)
-            if record:
-                return record
-        return self._model_result or {}
+        """Источник для «Оценки»: сохранённая модель, модель из памяти или
+        только что обученная."""
+        data = self.cmb_eval_model.currentData()
+        if data is None:
+            return self._model_result or {}
+        return self._record_for_data(data)
+
+    def _eval_artifact(self, source: dict) -> dict | None:
+        """Артефакт выбранной модели: BLOB из базы или обученная в сессии."""
+        data = self.cmb_eval_model.currentData()
+        if isinstance(data, int):
+            return self.state.db.load_model_blob(data)
+        artifact = source.get("artifact") if source else None
+        return artifact or None
+
+    def _show_eval_formula(self) -> None:
+        """На итоге теста (и в регрессии) показывает уравнение модели."""
+        label = getattr(self, "lbl_eval_formula", None)
+        if label is None:
+            return
+        source = self._eval_source()
+        artifact = self._eval_artifact(source)
+        if not artifact:
+            label.setText("Формула недоступна для этой модели.")
+            self._eval_formula_tooltips = {}
+            return
+        try:
+            info = linear_formula(artifact)
+            html, tooltips = formula_html(info, features=None)
+        except Exception:
+            label.setText("Формула недоступна для этой модели.")
+            self._eval_formula_tooltips = {}
+            return
+        self._eval_formula_tooltips = tooltips or {}
+        label.setText(html)
+
+    def _on_eval_formula_link_hovered(self, href: str) -> None:
+        """Подсказка с весами категорий при наведении на фрагмент формулы."""
+        if not href:
+            QToolTip.hideText()
+            return
+        tooltip = getattr(self, "_eval_formula_tooltips", {}).get(href)
+        if tooltip:
+            QToolTip.showText(QCursor.pos(), tooltip, self.lbl_eval_formula)
 
     def _show_eval_result(self) -> None:
         """Кнопка «Проверить на тесте»: фиксируем порог и показываем тест."""
@@ -110,8 +151,8 @@ class EvalTabMixin:
         self.lbl_result_threshold.setText(
             "" if threshold is None else f"Итог на тесте при пороге {threshold:.4f}")
         self._sync_eval_stage()
-        self._build_eval_charts()
         self._refresh_eval_view()
+        self._refresh_stage_hints()
 
     def _back_to_pick(self) -> None:
         """Возврат к подбору порога (тест снова скрыт)."""
@@ -119,6 +160,22 @@ class EvalTabMixin:
         self.lbl_result_threshold.setText("")
         self._sync_eval_stage()
         self._refresh_eval_view()
+        self._refresh_stage_hints()
+
+    def _sync_eval_stack(self) -> None:
+        """На тесте и в регрессии - уравнение модели; в подборе - заглушка."""
+        stack = getattr(self, "evalStackOuter", None)
+        if stack is None:
+            return
+        classification = (getattr(self.state, "task_type", "")
+                          == "Классификация")
+        show_formula = (not classification) or self._eval_locked
+        if show_formula:
+            stack.setCurrentWidget(self.page_eval_formula)
+        else:
+            stack.setCurrentWidget(self.evalGalleryHost)
+            self.eval_gallery.show_message(
+                "Проверьте модель на тесте, чтобы увидеть уравнение модели.")
 
     def _sync_eval_stage(self) -> None:
         """Подбор порога показывает матрицу/вероятности, тест - гипотезы/график."""
@@ -126,12 +183,31 @@ class EvalTabMixin:
         # Сравнение моделей и гипотезы/график - только для итога на тесте.
         show_test = classification and self._eval_locked
         self.box_compare.setVisible(not classification or show_test)
-        self.evalSplitter.setVisible(not classification or show_test)
         # На итоге порог уже зафиксирован - перебирать его нечем и не нужно.
         for widget in (self.lbl_eval_threshold, self.cmb_eval_threshold):
             widget.setVisible(classification and not self._eval_locked)
         self.btn_eval_test.setVisible(classification and not self._eval_locked)
         self.btn_eval_back.setVisible(classification and self._eval_locked)
+        # Сохранение после оценки: кнопка активна, только если в «Оценке»
+        # выбрана ещё не сохранённая модель - запомненная в памяти или
+        # последняя обученная. Уже сохранённую модель повторно не сохраняем.
+        current = self.cmb_eval_model.currentData()
+        candidate = self._selected_eval_model()
+        can_save = bool(candidate) and not candidate.get("saved_model_id")
+        self.btn_eval_save.setVisible(True)
+        self.btn_eval_save.setEnabled(can_save)
+        if can_save:
+            self.btn_eval_save.setToolTip(
+                "Окончательно сохранить модель в базу вместе с выбранным "
+                "порогом и метриками")
+        elif current is not None and not isinstance(current, str):
+            self.btn_eval_save.setToolTip("Модель уже сохранена")
+        elif candidate and candidate.get("saved_model_id"):
+            self.btn_eval_save.setToolTip("Модель уже сохранена")
+        else:
+            self.btn_eval_save.setToolTip(
+                "Сначала обучите модель и отложите её в память на вкладке "
+                "«Модель»")
         details = classification and not self._eval_locked
         for widget in (self.lbl_confusion, self.tbl_confusion,
                        self.lbl_predictions, self.tbl_predictions):
@@ -143,6 +219,7 @@ class EvalTabMixin:
                 widget.setVisible(False)
         else:
             self._sync_confusion_class_visibility()
+        self._sync_eval_stack()
 
     def _eval_rows(self, source: dict) -> tuple[list[dict], str]:
         """Строки вероятностей и подпись выборки.
@@ -220,6 +297,9 @@ class EvalTabMixin:
             self._prepare_thresholds_from(record)
         self._eval_threshold_value = self._eval_threshold()
         self.show_eval_model()
+        self._sync_eval_stack()
+        if getattr(self.state, "task_type", "") != "Классификация":
+            self._show_eval_formula()
 
     def _part_metrics(self, record: dict, part: str) -> dict:
         values = dict(((record.get("metrics") or {}).get(part)) or {})
@@ -235,16 +315,16 @@ class EvalTabMixin:
     def show_eval_model(self) -> None:
         """Оценка: подбор порога на валидации либо итог на тесте."""
         task = getattr(self.state, "task_type", "Регрессия")
+        source = self._eval_source()
         if task == "Классификация":
-            model_id = self.cmb_eval_model.currentData()
-            record = self.state.db.load_model(model_id) if model_id else None
             binary = None
-            if record and self._is_classification(record):
-                binary = bool(record.get("binary", True))
+            if source and self._is_classification(
+                    {"model_type": source.get("algo", ""),
+                     "classes": source.get("classes")}):
+                binary = bool(source.get("binary", True))
             elif self._model_result:
                 binary = bool(self._model_result.get("binary", True))
             self._rebuild_metric_choices(binary=binary)
-            source = self._eval_source()
             if source and self._is_classification(
                     {"model_type": source.get("algo", ""),
                      "classes": source.get("classes")}):
@@ -254,11 +334,7 @@ class EvalTabMixin:
                 self._fill_metrics_table()
             return
 
-        model_id = self.cmb_eval_model.currentData()
-        record = self.state.db.load_model(model_id) if model_id else None
-        if not record:
-            # Для только что обученной модели метрики ещё не в БД.
-            record = self._model_result or {}
+        record = source
         if not record or self._is_classification(record):
             # В регрессии классификационная модель неприменима (например,
             # осталась в списке после переключения типа задачи).
@@ -320,28 +396,37 @@ class EvalTabMixin:
                 widget.setVisible(False)
 
     def _fill_eval_compare(self, models: list[dict]) -> None:
-        """Таблица «Сравнение моделей» на тесте для текущего типа задачи."""
+        """Таблица «Сравнение моделей»: сохранённые и отложенные в памяти."""
         table = self.tbl_compare
         task = getattr(self.state, "task_type", "Регрессия")
+        classification = task == "Классификация"
         records = [record for record in models
-                   if self._is_classification_model(
-                       record, task == "Классификация")]
-        if not records:
+                   if self._is_classification_model(record, classification)]
+        # Сохранённые в БД + модели из «оперативной памяти».
+        loaded_records: list[tuple[str, dict]] = []
+        for record in records:
+            loaded = self.state.db.load_model(record["id"])
+            if loaded:
+                loaded_records.append((record.get("name") or "", loaded))
+        for entry in self._session_models:
+            if self._is_session_compatible(entry, classification) \
+                    and not entry.get("saved_model_id"):
+                loaded_records.append(
+                    (entry.get("name") or "Модель (в памяти)", entry))
+        if not loaded_records:
             _set_headers(table, ["Модель"])
             table.setRowCount(1)
             item = QTableWidgetItem("Сохранённых моделей пока нет")
-            item.setToolTip("Обучите и сохраните модель, чтобы сравнить её с другими")
+            item.setToolTip("Обучите и запомните модель, чтобы сравнить её "
+                            "с другими")
             table.setItem(0, 0, item)
             self._fit_table_height(table)
             return
-        loaded_records = [(record, self.state.db.load_model(record["id"]))
-                          for record in records]
-        columns = self._summary_columns(loaded_records[0][1] if loaded_records
-                                        else {}, task)
+        columns = self._summary_columns(loaded_records[0][1], task)
         _set_headers(table, ["Модель", *[title for _, title in columns]])
         table.setRowCount(len(loaded_records))
-        for r, (record, loaded) in enumerate(loaded_records):
-            table.setItem(r, 0, QTableWidgetItem(record.get("name") or ""))
+        for r, (name, loaded) in enumerate(loaded_records):
+            table.setItem(r, 0, QTableWidgetItem(name))
             test = self._enrich_test_metrics(loaded)
             for c, (key, _title) in enumerate(columns, start=1):
                 value = test.get(key)
@@ -406,57 +491,14 @@ class EvalTabMixin:
         return columns
 
     def _build_eval_charts(self) -> None:
-        """График метрик сохранённых моделей на тесте."""
-        task = getattr(self.state, "task_type", "Регрессия")
-        models = self.state.db.list_models(self.state.task_id) \
-            if self.state.task_id else []
-        models = [record for record in models
-                  if self._is_classification_model(
-                      record, task == "Классификация")]
-        sources = [self.state.db.load_model(record["id"]) for record in models]
-        current = self._model_result or {}
-        # Сохранённую модель не показываем второй раз как «Текущую».
-        saved_id = (current or {}).get("saved_model_id")
-        current_is_saved = any(record["id"] == saved_id for record in models)
-        if task == "Классификация" and self._is_classification(current) \
-                and not current_is_saved:
-            sources.append(current)
-        sample = next((src for src in sources if src), {})
-        columns = self._summary_columns(sample, task)
-        metrics = [key for key, _title in columns]
-        titles = {key: title for key, title in columns}
-        names: list[str] = []
-        values: dict[str, list[float]] = {metric: [] for metric in metrics}
-        intervals: dict[str, list[tuple[float, float] | None]] = {
-            metric: [] for metric in metrics}
-        for record, loaded in zip(models, sources[:len(models)]):
-            test = self._enrich_test_metrics(loaded)
-            if not test:
-                continue
-            names.append(record["name"] or f"Модель {record['id']}")
-            ci = loaded.get("ci") or {}
-            for metric in metrics:
-                values[metric].append(float(test.get(metric, 0.0)))
-                bounds = ci.get(metric)
-                intervals[metric].append(None if not bounds
-                                         else (float(bounds[0]), float(bounds[1])))
-        # Только что обученная модель ещё не в БД - тоже показываем её.
-        if len(sources) > len(models):
-            test = self._part_metrics(current, "test")
-            if test:
-                names.append("Текущая модель")
-                for metric in metrics:
-                    values[metric].append(float(test.get(metric, 0.0)))
-                    intervals[metric].append(None)
-        if not names:
-            self.eval_gallery.show_message(
-                "График появится после сохранения модели на тесте")
+        """Старый вид «Оценки»: график метрик больше не строится, вместо него - уравнение модели."""
+        self._sync_eval_stack()
+        classification = getattr(self.state, "task_type", "Регрессия") == "Классификация"
+        if classification and not self._eval_locked:
             return
-        self.eval_gallery.show_single(
-            plots.metrics_bar(names, values, intervals,
-                              metrics=tuple(metrics), titles=titles,
-                              figsize=self.eval_gallery.fit_inches()),
-            "Метрики сохранённых моделей на тесте")
+        self._show_eval_formula()
+
+
 
     def _show_eval_classification(self, source: dict) -> None:
         """Оценка классификации: подбор порога (валидация) или итог (тест).

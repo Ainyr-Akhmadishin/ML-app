@@ -388,7 +388,7 @@
                  </item>
                  <item row="3" column="0" colspan="2">
                   <widget class="QLabel" name="lbl_clean_hint">
-                   <property name="text"><string>Галочки в таблице качества ограничивают набор признаков для очистки. Каждое действие можно отменить.</string></property>
+                   <property name="text"><string/></property>
                    <property name="wordWrap"><bool>true</bool></property>
                    <property name="alignment"><set>Qt::AlignLeft|Qt::AlignTop</set></property>
                   </widget>
@@ -463,6 +463,7 @@
              <item><widget class="QPushButton" name="btn_eda_balance_back"><property name="minimumSize"><size><width>0</width><height>34</height></size></property><property name="text"><string>К анализу</string></property></widget></item>
             </layout>
            </item>
+           <item><widget class="QCheckBox" name="chk_eda_balanced"><property name="text"><string>Учитывать дисбаланс классов</string></property></widget></item>
            <item>
             <widget class="QSplitter" name="edaBalanceSplitter">
              <property name="orientation"><enum>Qt::Horizontal</enum></property>
@@ -697,133 +698,101 @@
            <property name="rightMargin"><number>0</number></property>
            <property name="bottomMargin"><number>0</number></property>
            <item>
-            <widget class="QSplitter" name="modelSplitter">
-             <property name="orientation"><enum>Qt::Horizontal</enum></property>
-             <property name="childrenCollapsible"><bool>false</bool></property>
-             <widget class="QWidget" name="modelLeft">
-              <layout class="QVBoxLayout" name="modelLeftLayout">
-               <property name="spacing"><number>10</number></property>
-               <property name="leftMargin"><number>0</number></property>
-               <property name="topMargin"><number>0</number></property>
-               <property name="rightMargin"><number>8</number></property>
-               <property name="bottomMargin"><number>0</number></property>
-               <item>
-                <layout class="QHBoxLayout" name="modelParamsRow">
-                 <property name="spacing"><number>12</number></property>
-                 <item>
-                  <widget class="QFrame" name="box_model_params">
-                   <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
-                   <property name="sizePolicy"><sizepolicy hsizetype="Preferred" vsizetype="Maximum"><horstretch>3</horstretch><verstretch>0</verstretch></sizepolicy></property>
-                   <layout class="QVBoxLayout" name="modelParamsOuter">
-                    <property name="spacing"><number>8</number></property>
-                    <property name="leftMargin"><number>16</number></property>
-                    <property name="topMargin"><number>12</number></property>
-                    <property name="rightMargin"><number>16</number></property>
-                    <property name="bottomMargin"><number>12</number></property>
-                    <item><widget class="QLabel" name="lbl_model_params"><property name="text"><string>Параметры модели</string></property></widget></item>
-                    <item>
-                     <layout class="QGridLayout" name="modelParamsGrid">
-                      <property name="horizontalSpacing"><number>12</number></property>
-                      <property name="verticalSpacing"><number>8</number></property>
-                      <item row="0" column="0"><widget class="QLabel" name="lbl_m_algo"><property name="text"><string>Алгоритм</string></property></widget></item>
-                      <item row="0" column="1" colspan="2"><widget class="QComboBox" name="cmb_algo"></widget></item>
-                      <item row="0" column="3"><widget class="QLabel" name="lbl_m_scaler"><property name="text"><string>Масштабирование</string></property></widget></item>
-                      <item row="0" column="4" colspan="2"><widget class="QComboBox" name="cmb_scaler"></widget></item>
-                      <item row="1" column="0"><widget class="QLabel" name="lbl_m_train"><property name="text"><string>Доля train</string></property></widget></item>
-                      <item row="1" column="1"><widget class="QDoubleSpinBox" name="spn_train"><property name="decimals"><number>2</number></property><property name="maximum"><double>1.000000000000000</double></property><property name="singleStep"><double>0.050000000000000</double></property><property name="value"><double>0.700000000000000</double></property></widget></item>
-                      <item row="1" column="2"><widget class="QLabel" name="lbl_m_val"><property name="text"><string>Доля валидации</string></property></widget></item>
-                      <item row="1" column="3"><widget class="QDoubleSpinBox" name="spn_val"><property name="decimals"><number>2</number></property><property name="maximum"><double>1.000000000000000</double></property><property name="singleStep"><double>0.050000000000000</double></property><property name="value"><double>0.150000000000000</double></property></widget></item>
-                      <item row="1" column="4"><widget class="QLabel" name="lbl_m_seed"><property name="text"><string>random_state</string></property></widget></item>
-                      <item row="1" column="5"><widget class="QSpinBox" name="spn_seed"><property name="maximum"><number>99999</number></property><property name="value"><number>42</number></property></widget></item>
-                      <item row="2" column="0"><widget class="QLabel" name="lbl_m_name"><property name="text"><string>Название</string></property></widget></item>
-                      <item row="2" column="1" colspan="5"><widget class="QLineEdit" name="ed_model_name"><property name="placeholderText"><string>например, Логистическая регрессия - One-Hot</string></property></widget></item>
-                      <item row="3" column="0"><widget class="QLabel" name="lbl_tree_depth"><property name="text"><string>Глубина</string></property><property name="toolTip"><string>0 - без ограничения</string></property></widget></item>
-                      <item row="3" column="1"><widget class="QSpinBox" name="spn_tree_depth"><property name="maximum"><number>100</number></property><property name="value"><number>0</number></property><property name="toolTip"><string>0 - без ограничения</string></property></widget></item>
-                      <item row="3" column="2"><widget class="QLabel" name="lbl_tree_split"><property name="text"><string>Мин. объектов для split</string></property></widget></item>
-                      <item row="3" column="3"><widget class="QSpinBox" name="spn_tree_split"><property name="minimum"><number>2</number></property><property name="maximum"><number>10000</number></property><property name="value"><number>2</number></property></widget></item>
-                      <item row="3" column="4"><widget class="QLabel" name="lbl_tree_leaf"><property name="text"><string>Мин. объектов в листе</string></property></widget></item>
-                      <item row="3" column="5"><widget class="QSpinBox" name="spn_tree_leaf"><property name="minimum"><number>1</number></property><property name="maximum"><number>10000</number></property><property name="value"><number>1</number></property></widget></item>
-                      <item row="4" column="0"><widget class="QLabel" name="lbl_tree_leaves"><property name="text"><string>Макс. листьев</string></property><property name="toolTip"><string>0 - без ограничения</string></property></widget></item>
-                      <item row="4" column="1"><widget class="QSpinBox" name="spn_tree_leaves"><property name="maximum"><number>100000</number></property><property name="value"><number>0</number></property><property name="toolTip"><string>0 - без ограничения</string></property></widget></item>
-                      <item row="5" column="0"><widget class="QLabel" name="lbl_m_encoder"><property name="text"><string>Кодирование</string></property></widget></item>
-                      <item row="5" column="1" colspan="5"><widget class="QLabel" name="lbl_m_encoder_hint"><property name="text"><string>Выбирается на вкладке «Факторы»</string></property><property name="alignment"><set>Qt::AlignLeft|Qt::AlignVCenter</set></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-                      <item row="6" column="0" colspan="6">
-                       <layout class="QHBoxLayout" name="balancedRow">
-                        <property name="spacing"><number>8</number></property>
-                        <item><widget class="QCheckBox" name="chk_balanced"><property name="text"><string>Учитывать дисбаланс классов</string></property></widget></item>
-                        <item><widget class="QLabel" name="lbl_balanced_hint"><property name="text"><string/></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-                        <item><spacer name="balancedSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item>
-                       </layout>
-                      </item>
-                      <item row="7" column="0"><widget class="QLabel" name="lbl_pos_class"><property name="text"><string>Положительный класс</string></property></widget></item>
-                      <item row="7" column="1" colspan="2"><widget class="QComboBox" name="cmb_pos_class"/></item>
-                      <item row="7" column="3"><widget class="QLabel" name="lbl_split_mode"><property name="text"><string>Способ разбиения</string></property></widget></item>
-                      <item row="7" column="4" colspan="2"><widget class="QComboBox" name="cmb_split_mode"/></item>
-                     </layout>
-                    </item>
-                   </layout>
-                  </widget>
-                 </item>
-                 <item>
-                  <widget class="QFrame" name="box_split_preview">
-                   <layout class="QVBoxLayout" name="splitPreviewLayout">
-                    <property name="spacing"><number>8</number></property>
-                    <property name="leftMargin"><number>16</number></property>
-                    <property name="topMargin"><number>12</number></property>
-                    <property name="rightMargin"><number>16</number></property>
-                    <property name="bottomMargin"><number>12</number></property>
-                    <item><widget class="QLabel" name="lbl_split_coverage"><property name="text"><string>Классы по выборкам</string></property></widget></item>
-                    <item><widget class="QTableWidget" name="tbl_split_coverage"><property name="minimumSize"><size><width>0</width><height>120</height></size></property></widget></item>
-                    <item><widget class="QLabel" name="lbl_split_warning"><property name="text"><string/></property><property name="wordWrap"><bool>true</bool></property><property name="visible"><bool>false</bool></property></widget></item>
-                   </layout>
-                  </widget>
-                 </item>
-                 </layout>
-                </item>
+            <layout class="QHBoxLayout" name="modelParamsRow">
+             <property name="spacing"><number>12</number></property>
+             <item>
+              <widget class="QFrame" name="box_model_params">
+               <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
+               <property name="sizePolicy"><sizepolicy hsizetype="Preferred" vsizetype="Maximum"><horstretch>3</horstretch><verstretch>0</verstretch></sizepolicy></property>
+               <layout class="QVBoxLayout" name="modelParamsOuter">
+                <property name="spacing"><number>8</number></property>
+                <property name="leftMargin"><number>16</number></property>
+                <property name="topMargin"><number>12</number></property>
+                <property name="rightMargin"><number>16</number></property>
+                <property name="bottomMargin"><number>12</number></property>
+                <item><widget class="QLabel" name="lbl_model_params"><property name="text"><string>Параметры модели</string></property></widget></item>
                 <item>
-                 <layout class="QHBoxLayout" name="modelButtons">
-                  <property name="spacing"><number>8</number></property>
-                  <item>
-                   <widget class="QPushButton" name="btn_train">
-                    <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
-                    <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
-                    <property name="text"><string>Обучить модель</string></property>
-                    <property name="toolTip"><string>Обучить модель на train и оценить на валидации</string></property>
-                   </widget>
-                  </item>
-                  <item>
-                   <widget class="QPushButton" name="btn_save_model">
-                    <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
-                    <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
-                    <property name="text"><string>Сохранить модель</string></property>
-                   </widget>
-                  </item>
-                  <item>
-                   <widget class="QPushButton" name="btn_cv_mode">
-                    <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
-                    <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
-                    <property name="text"><string>Подобрать (CV)</string></property>
-                    <property name="toolTip"><string>Сравнить несколько моделей на k-fold или hold-out</string></property>
-                   </widget>
-                  </item>
+                 <layout class="QGridLayout" name="modelParamsGrid">
+                  <property name="horizontalSpacing"><number>12</number></property>
+                  <property name="verticalSpacing"><number>8</number></property>
+                  <item row="0" column="0"><widget class="QLabel" name="lbl_m_algo"><property name="text"><string>Алгоритм</string></property></widget></item>
+                  <item row="0" column="1" colspan="2"><widget class="QComboBox" name="cmb_algo"></widget></item>
+                  <item row="0" column="3"><widget class="QLabel" name="lbl_m_scaler"><property name="text"><string>Масштабирование</string></property></widget></item>
+                  <item row="0" column="4" colspan="2"><widget class="QComboBox" name="cmb_scaler"></widget></item>
+                  <item row="1" column="0"><widget class="QLabel" name="lbl_m_train"><property name="text"><string>Доля train</string></property><property name="toolTip"><string>Доля от всего датасета; test — остаток после train и валидации</string></property></widget></item>
+                  <item row="1" column="1"><widget class="QDoubleSpinBox" name="spn_train"><property name="decimals"><number>2</number></property><property name="maximum"><double>1.000000000000000</double></property><property name="singleStep"><double>0.050000000000000</double></property><property name="value"><double>0.800000000000000</double></property></widget></item>
+                  <item row="1" column="2"><widget class="QLabel" name="lbl_m_val"><property name="text"><string>Доля валидации</string></property><property name="toolTip"><string>Доля считается от всего датасета; test — остаток после train и валидации</string></property></widget></item>
+                  <item row="1" column="3"><widget class="QDoubleSpinBox" name="spn_val"><property name="decimals"><number>2</number></property><property name="maximum"><double>1.000000000000000</double></property><property name="singleStep"><double>0.050000000000000</double></property><property name="value"><double>0.100000000000000</double></property></widget></item>
+                  <item row="1" column="4"><widget class="QLabel" name="lbl_m_seed"><property name="text"><string>random_state</string></property></widget></item>
+                  <item row="1" column="5"><widget class="QSpinBox" name="spn_seed"><property name="maximum"><number>99999</number></property><property name="value"><number>42</number></property></widget></item>
+                  <item row="2" column="0"><widget class="QLabel" name="lbl_m_name"><property name="text"><string>Название</string></property></widget></item>
+                  <item row="2" column="1" colspan="5"><widget class="QLineEdit" name="ed_model_name"><property name="placeholderText"><string>например, Классификация: Логистическая регрессия · One-Hot</string></property></widget></item>
+                  <item row="3" column="0"><widget class="QLabel" name="lbl_tree_depth"><property name="text"><string>Глубина</string></property><property name="toolTip"><string>0 - без ограничения</string></property></widget></item>
+                  <item row="3" column="1"><widget class="QSpinBox" name="spn_tree_depth"><property name="maximum"><number>100</number></property><property name="value"><number>0</number></property><property name="toolTip"><string>0 - без ограничения</string></property></widget></item>
+                  <item row="3" column="2"><widget class="QLabel" name="lbl_tree_split"><property name="text"><string>Мин. объектов для split</string></property></widget></item>
+                  <item row="3" column="3"><widget class="QSpinBox" name="spn_tree_split"><property name="minimum"><number>2</number></property><property name="maximum"><number>10000</number></property><property name="value"><number>2</number></property></widget></item>
+                  <item row="3" column="4"><widget class="QLabel" name="lbl_tree_leaf"><property name="text"><string>Мин. объектов в листе</string></property></widget></item>
+                  <item row="3" column="5"><widget class="QSpinBox" name="spn_tree_leaf"><property name="minimum"><number>1</number></property><property name="maximum"><number>10000</number></property><property name="value"><number>1</number></property></widget></item>
+                  <item row="4" column="0"><widget class="QLabel" name="lbl_tree_leaves"><property name="text"><string>Макс. листьев</string></property><property name="toolTip"><string>0 - без ограничения</string></property></widget></item>
+                  <item row="4" column="1"><widget class="QSpinBox" name="spn_tree_leaves"><property name="maximum"><number>100000</number></property><property name="value"><number>0</number></property><property name="toolTip"><string>0 - без ограничения</string></property></widget></item>
+                  <item row="5" column="0"><widget class="QLabel" name="lbl_m_encoder"><property name="text"><string>Кодирование</string></property></widget></item>
+                  <item row="5" column="1" colspan="5"><widget class="QLabel" name="lbl_m_encoder_hint"><property name="text"><string>Выбирается на вкладке «Факторы»</string></property><property name="alignment"><set>Qt::AlignLeft|Qt::AlignVCenter</set></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+                  <item row="6" column="0" colspan="6"><widget class="QCheckBox" name="chk_balanced"><property name="text"><string>Учитывать дисбаланс классов</string></property></widget></item>
+                  <item row="7" column="0"><widget class="QLabel" name="lbl_pos_class"><property name="text"><string>Положительный класс</string></property></widget></item>
+                  <item row="7" column="1" colspan="2"><widget class="QComboBox" name="cmb_pos_class"/></item>
+                  <item row="8" column="0"><widget class="QLabel" name="lbl_split_mode"><property name="text"><string>Способ разбиения</string></property></widget></item>
+                  <item row="8" column="1" colspan="2"><widget class="QComboBox" name="cmb_split_mode"/></item>
                  </layout>
                 </item>
-               <item><widget class="QLabel" name="lbl_weights"><property name="text"><string>Веса модели</string></property></widget></item>
-               <item><widget class="QTableWidget" name="tbl_weights"><property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Expanding"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property></widget></item>
-              </layout>
-             </widget>
-             <widget class="QWidget" name="modelRight">
-              <layout class="QVBoxLayout" name="modelRightLayout">
-               <property name="spacing"><number>0</number></property>
-               <property name="leftMargin"><number>0</number></property>
-               <property name="topMargin"><number>0</number></property>
-               <property name="rightMargin"><number>0</number></property>
-               <property name="bottomMargin"><number>0</number></property>
-               <item><widget class="QWidget" name="modelGalleryHost" native="true"><property name="minimumSize"><size><width>420</width><height>420</height></size></property><property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Expanding"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property></widget></item>
-              </layout>
-             </widget>
-            </widget>
-           </item>
+               </layout>
+              </widget>
+             </item>
+             <item>
+              <widget class="QFrame" name="box_split_preview">
+               <layout class="QVBoxLayout" name="splitPreviewLayout">
+                <property name="spacing"><number>8</number></property>
+                <property name="leftMargin"><number>16</number></property>
+                <property name="topMargin"><number>12</number></property>
+                <property name="rightMargin"><number>16</number></property>
+                <property name="bottomMargin"><number>12</number></property>
+                <item><widget class="QLabel" name="lbl_split_coverage"><property name="text"><string>Классы по выборкам</string></property></widget></item>
+                <item><widget class="QTableWidget" name="tbl_split_coverage"><property name="minimumSize"><size><width>0</width><height>120</height></size></property></widget></item>
+                <item><widget class="QLabel" name="lbl_split_warning"><property name="text"><string/></property><property name="wordWrap"><bool>true</bool></property><property name="visible"><bool>false</bool></property></widget></item>
+               </layout>
+              </widget>
+             </item>
+             </layout>
+            </item>
+            <item>
+             <layout class="QHBoxLayout" name="modelButtons">
+              <property name="spacing"><number>8</number></property>
+              <item>
+               <widget class="QPushButton" name="btn_train">
+                <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
+                <property name="text"><string>Обучить модель</string></property>
+                <property name="toolTip"><string>Обучить модель на train и оценить на валидации</string></property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QPushButton" name="btn_save_model">
+                <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
+                <property name="text"><string>Запомнить для сравнения</string></property>
+                <property name="toolTip"><string>Отложить обученную модель в память до конца сессии, чтобы сравнить с другими. Окончательное сохранение — на вкладке «Оценка»</string></property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QPushButton" name="btn_cv_mode">
+                <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+                <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
+                <property name="text"><string>Подобрать (CV)</string></property>
+                <property name="toolTip"><string>Сравнить несколько моделей на k-fold или hold-out</string></property>
+               </widget>
+              </item>
+             </layout>
+            </item>
+            <item><widget class="QWidget" name="modelGalleryHost" native="true"><property name="minimumSize"><size><width>420</width><height>320</height></size></property><property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Expanding"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property></widget></item>
           </layout>
          </widget>
          <widget class="QWidget" name="page_cv">
@@ -885,8 +854,8 @@
                 <item row="3" column="0"><widget class="QLabel" name="lbl_cv_tree_leaves"><property name="text"><string>Макс. листьев</string></property><property name="toolTip"><string>0 - без ограничения</string></property></widget></item>
                 <item row="3" column="1"><widget class="QSpinBox" name="spn_cv_tree_leaves"><property name="maximum"><number>100000</number></property><property name="value"><number>0</number></property><property name="toolTip"><string>0 - без ограничения</string></property></widget></item>
                 <item row="4" column="0"><widget class="QLabel" name="lbl_cv_name"><property name="text"><string>Название</string></property></widget></item>
-                <item row="4" column="1" colspan="5"><widget class="QLineEdit" name="ed_cv_name"><property name="placeholderText"><string>например, Логистическая регрессия - One-Hot</string></property></widget></item>
-                <item row="5" column="0" colspan="4"><widget class="QLabel" name="lbl_cv_hint"><property name="text"><string>Кандидат обучается на train и оценивается на валидации: ищите баланс между метриками и сложностью.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+                <item row="4" column="1" colspan="5"><widget class="QLineEdit" name="ed_cv_name"><property name="placeholderText"><string>например, Классификация: Логистическая регрессия · One-Hot</string></property></widget></item>
+                <item row="5" column="0" colspan="4"><widget class="QLabel" name="lbl_cv_hint"><property name="text"><string/></property><property name="wordWrap"><bool>true</bool></property></widget></item>
                 <item row="5" column="4" colspan="2">
                  <layout class="QHBoxLayout" name="cvAddRow">
                   <property name="spacing"><number>8</number></property>
@@ -996,6 +965,7 @@
               </item>
               <item><widget class="QPushButton" name="btn_eval_back"><property name="minimumSize"><size><width>0</width><height>34</height></size></property><property name="text"><string>К подбору</string></property><property name="toolTip"><string>Вернуться к выбору порога на валидации</string></property><property name="visible"><bool>false</bool></property></widget></item>
               <item><widget class="QPushButton" name="btn_eval_test"><property name="minimumSize"><size><width>180</width><height>34</height></size></property><property name="text"><string>Проверить на тесте</string></property><property name="toolTip"><string>Зафиксировать порог и показать итог на тестовой выборке</string></property></widget></item>
+              <item><widget class="QPushButton" name="btn_eval_save"><property name="minimumSize"><size><width>0</width><height>34</height></size></property><property name="text"><string>Сохранить модель</string></property><property name="toolTip"><string>Сохранить модель с выбранным порогом и метриками</string></property></widget></item>
              </layout>
             </item>
             <item><widget class="QLabel" name="lbl_result_threshold"><property name="text"><string/></property></widget></item>
@@ -1081,30 +1051,53 @@
          </widget>
         </item>
        <item>
-        <widget class="QSplitter" name="evalSplitter">
-         <property name="orientation"><enum>Qt::Horizontal</enum></property>
-         <property name="childrenCollapsible"><bool>false</bool></property>
-         <widget class="QWidget" name="evalLeft">
-          <layout class="QVBoxLayout" name="evalLeftLayout">
+        <widget class="QStackedWidget" name="evalStackOuter">
+         <property name="minimumSize"><size><width>420</width><height>360</height></size></property>
+         <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Expanding"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+         <widget class="QWidget" name="page_eval_formula">
+          <layout class="QVBoxLayout" name="evalFormulaPageLayout">
            <property name="spacing"><number>8</number></property>
-           <property name="leftMargin"><number>0</number></property>
-           <property name="topMargin"><number>0</number></property>
-           <property name="rightMargin"><number>8</number></property>
-           <property name="bottomMargin"><number>0</number></property>
-           <item><widget class="QLabel" name="lbl_eval_hypotheses"><property name="text"><string>Гипотезы - отметьте вердикт</string></property></widget></item>
-           <item><widget class="QTableWidget" name="tbl_eval_hypotheses"/></item>
+           <property name="leftMargin"><number>16</number></property>
+           <property name="topMargin"><number>12</number></property>
+           <property name="rightMargin"><number>16</number></property>
+           <property name="bottomMargin"><number>12</number></property>
+           <item>
+            <widget class="QLabel" name="lbl_eval_formula_title">
+             <property name="text"><string>Уравнение модели</string></property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QScrollArea" name="evalFormulaScroll">
+             <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
+             <property name="widgetResizable"><bool>true</bool></property>
+             <widget class="QWidget" name="evalFormulaHost">
+              <layout class="QVBoxLayout" name="evalFormulaHostLayout">
+               <property name="spacing"><number>0</number></property>
+               <property name="leftMargin"><number>0</number></property>
+               <property name="topMargin"><number>0</number></property>
+               <property name="rightMargin"><number>0</number></property>
+               <property name="bottomMargin"><number>0</number></property>
+               <item>
+                <widget class="QLabel" name="lbl_eval_formula">
+                 <property name="text"><string/></property>
+                 <property name="textFormat"><enum>Qt::RichText</enum></property>
+                 <property name="wordWrap"><bool>true</bool></property>
+                 <property name="alignment"><set>Qt::AlignLeft|Qt::AlignTop</set></property>
+                </widget>
+               </item>
+               <item>
+                <spacer name="evalFormulaSpacer">
+                 <property name="orientation"><enum>Qt::Vertical</enum></property>
+                 <property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property>
+                </spacer>
+               </item>
+              </layout>
+             </widget>
+            </widget>
+           </item>
           </layout>
          </widget>
-         <widget class="QWidget" name="evalRight">
-          <layout class="QVBoxLayout" name="evalRightLayout">
-           <property name="spacing"><number>0</number></property>
-           <property name="leftMargin"><number>0</number></property>
-           <property name="topMargin"><number>0</number></property>
-           <property name="rightMargin"><number>0</number></property>
-           <property name="bottomMargin"><number>0</number></property>
-           <item><widget class="QWidget" name="evalGalleryHost" native="true"><property name="minimumSize"><size><width>420</width><height>360</height></size></property><property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Expanding"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property></widget></item>
-          </layout>
-         </widget>
+         <widget class="QWidget" name="evalGalleryHost" native="true"/>
         </widget>
        </item>
       </layout>
@@ -1144,7 +1137,6 @@
                 <property name="rightMargin"><number>0</number></property>
                 <property name="bottomMargin"><number>0</number></property>
                 <item><widget class="QComboBox" name="cmb_interp_model"/></item>
-                <item><widget class="QPushButton" name="btn_load_model"><property name="text"><string>Показать</string></property></widget></item>
                </layout>
               </widget>
              </item>
@@ -1152,12 +1144,8 @@
            </item>
            <item><widget class="QLabel" name="lbl_interp_weights"><property name="text"><string>Вклад факторов в прогноз</string></property></widget></item>
            <item><widget class="QTableWidget" name="tbl_interp_weights"/></item>
-           <item><widget class="QLabel" name="lbl_conclusion"><property name="text"><string>Вывод</string></property></widget></item>
-           <item>
-            <widget class="QTextEdit" name="txt_conclusion">
-             <property name="minimumSize"><size><width>0</width><height>60</height></size></property>
-            </widget>
-           </item>
+           <item><widget class="QLabel" name="lbl_interp_hypotheses"><property name="text"><string>Гипотезы - отметьте вердикт</string></property></widget></item>
+           <item><widget class="QTableWidget" name="tbl_interp_hypotheses"/></item>
           </layout>
          </widget>
          <widget class="QWidget" name="interpRight">
@@ -1167,6 +1155,8 @@
            <property name="topMargin"><number>0</number></property>
            <property name="rightMargin"><number>0</number></property>
            <property name="bottomMargin"><number>0</number></property>
+           <item><widget class="QLabel" name="lbl_interp_metrics"><property name="text"><string>Метрики модели</string></property></widget></item>
+           <item><widget class="QTableWidget" name="tbl_interp_metrics"/></item>
            <item>
             <layout class="QHBoxLayout" name="interpControls">
              <property name="spacing"><number>8</number></property>

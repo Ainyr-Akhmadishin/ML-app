@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import pandas as pd
 
-from PyQt5.QtWidgets import QMessageBox, QTableWidgetItem
+from PyQt5.QtWidgets import QHeaderView, QMessageBox, QTableWidgetItem
 
 from ..core import plots
-from ..core.ml import factor_importance
+from ..core.ml import (
+    CLASS_BINARY_METRICS, CLASS_MULTI_METRICS, CLASS_COUNT_METRICS,
+    factor_importance
+)
 
-from .constants import STRONG_SHARE, WEAK_SHARE
 
 
 class InterpretTabMixin:
@@ -16,12 +18,12 @@ class InterpretTabMixin:
         model_id = self.cmb_interp_model.currentData()
         if model_id is None:
             self.tbl_interp_weights.setRowCount(0)
-            self.txt_conclusion.clear()
+            self._fill_interp_metrics(None)
             return
         record = self.state.db.load_model(model_id)
         if not record:
             self.tbl_interp_weights.setRowCount(0)
-            self.txt_conclusion.clear()
+            self._fill_interp_metrics(None)
             return
 
         coefs = record["coefs"]
@@ -29,6 +31,10 @@ class InterpretTabMixin:
         is_tree = self._is_tree_type(record.get("model_type"))
 
         table = self.tbl_interp_weights
+        if table.columnCount() != 4:
+            table.setColumnCount(4)
+            table.setHorizontalHeaderLabels(
+                ["Фактор", "Коэффициент", "Вклад, %", "Направление"])
         table.setHorizontalHeaderItem(
             1, QTableWidgetItem("Важность" if is_tree else "Коэффициент"))
         table.setRowCount(len(importance))
@@ -48,8 +54,58 @@ class InterpretTabMixin:
                 cell.setToolTip("Для дерева направление связи не определяется")
             table.setItem(r, 3, cell)
 
-        self.txt_conclusion.setPlainText(
-            self._saved_conclusion(record, importance))
+        self._fill_interp_metrics(record)
+
+    def _fill_interp_metrics(self, record: dict | None) -> None:
+        """Все метрики выбранной модели: Train / Валидация / Test / 95 % ДИ.
+
+        Показываются целиком без переключателя, чтобы их было видно при
+        проверке гипотез. Колонки зависят от типа модели: у классификации
+        берутся все метрики (binary/multi), у регрессии - R²/MAE/MSE.
+        """
+        table = self.tbl_interp_metrics
+        if not record:
+            table.setRowCount(0)
+            table.setColumnCount(0)
+            return
+        classification = self._is_classification(record)
+        if classification:
+            names = (CLASS_BINARY_METRICS
+                     if bool(record.get("binary", True))
+                     else CLASS_MULTI_METRICS)
+        else:
+            names = ("R²", "MAE", "MSE")
+        headers = ["Метрика", "Train", "Валидация", "Test", "95 % ДИ (test)"]
+        table.setColumnCount(len(headers))
+        table.setHorizontalHeaderLabels(headers)
+        table.setRowCount(len(names))
+        ci = record.get("ci") or {}
+        for r, metric in enumerate(names):
+            table.setItem(r, 0, QTableWidgetItem(metric))
+            for c, part in enumerate(("train", "val", "test"), start=1):
+                value = self._part_metrics(record, part).get(metric)
+                if value is None:
+                    text = "-"
+                elif metric in CLASS_COUNT_METRICS:
+                    text = f"{int(round(float(value)))}"
+                elif metric == "Coverage":
+                    text = f"{float(value) * 100:.1f} %"
+                else:
+                    text = f"{float(value):.4f}"
+                table.setItem(r, c, QTableWidgetItem(text))
+            bounds = ci.get(metric)
+            if metric in CLASS_COUNT_METRICS or metric == "Coverage":
+                bounds = None
+            table.setItem(r, 4, QTableWidgetItem(
+                "-" if not bounds else f"[{bounds[0]:.4f}; {bounds[1]:.4f}]"))
+            if metric == "Accuracy" and record.get("imbalanced"):
+                cell = table.item(r, 0)
+                if cell is not None:
+                    cell.setToolTip("При дисбалансе классов accuracy вводит "
+                                    "в заблуждение - используйте F1/Recall.")
+        header = table.horizontalHeader()
+        for column in range(table.columnCount()):
+            header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
 
     def build_group_chart(self) -> None:
         """Среднее цели по категориям выбранного признака."""
@@ -60,7 +116,8 @@ class InterpretTabMixin:
         feature = self.cmb_group_feature.currentText()
         target = state.target
         if not feature:
-            QMessageBox.warning(self, "График", "Выберите признак.")
+            QMessageBox.warning(self, "График",
+                                "Нет факторов, по которым можно построить график.")
             return
         if not target:
             QMessageBox.warning(self, "График", "Сначала задайте цель.")
@@ -116,81 +173,3 @@ class InterpretTabMixin:
         signed = not self._is_tree_type(record.get("model_type"))
         return factor_importance(pd.DataFrame(record.get("coefs") or []),
                                  columns, signed=signed)
-
-    def _saved_conclusion(self, record: dict, importance: pd.DataFrame) -> str:
-        test = self._part_metrics(record, "test")
-        lines = []
-        details = []
-        if record.get("encoder"):
-            details.append(f"кодирование {record['encoder']}")
-        if record.get("scaler"):
-            details.append(f"масштабирование {record['scaler']}")
-        if details:
-            lines.append("Подготовка: " + "; ".join(details))
-
-        classification = self._is_classification(record)
-        if test and classification:
-            block = (f"Тест: Accuracy {float(test.get('Accuracy', 0)):.4f} · "
-                     f"Precision {float(test.get('Precision', 0)):.4f} · "
-                     f"Recall {float(test.get('Recall', 0)):.4f} · "
-                     f"F1 {float(test.get('F1', 0)):.4f}")
-            if record.get("imbalanced"):
-                block += " · дисбаланс классов: accuracy не применять"
-            lines.append(block)
-        elif test:
-            explained = ""
-            if test.get("R²") is not None:
-                explained = f" ({float(test['R²']) * 100:.0f} % разброса)"
-
-            def num(key: str) -> str:
-                value = float(test.get(key, float("nan")))
-                return f"{value:.4f}" if abs(value) < 1 else f"{value:.2f}"
-
-            lines.append(
-                f"Тест: R² = {float(test.get('R²', float('nan'))):.4f}{explained} · "
-                f"MAE = {num('MAE')} · MSE = {num('MSE')}")
-
-        if importance is None or len(importance) == 0:
-            return "\n".join(lines)
-
-        def names(frame: pd.DataFrame, limit: int = 3,
-                  with_dir: bool = False) -> str:
-            if 0 < len(frame) - limit <= 1:
-                limit += 1
-            items = []
-            for _, row in frame.head(limit).iterrows():
-                text = f"{row['Фактор']} - {float(row['Вклад, %']):.1f} %"
-                direction = str(row["Направление"])
-                if with_dir and direction not in ("по-разному", "-"):
-                    text += f", {direction}"
-                items.append(text)
-            rest = len(frame) - len(items)
-            if rest > 0:
-                items.append(f"и ещё {rest}")
-            return "; ".join(items)
-
-        share = importance["Вклад, %"]
-        strong = importance[share >= STRONG_SHARE]
-        moderate = importance[(share >= WEAK_SHARE) & (share < STRONG_SHARE)]
-        weak = importance[share < WEAK_SHARE]
-        mixed = importance[importance["Направление"] == "по-разному"]
-
-        lines.append("")
-        lines.append("Влияние факторов:")
-        if len(strong):
-            lines.append(f"  Сильнее всего: {names(strong, 3, True)}")
-        if len(moderate):
-            lines.append(f"  Заметно: {names(moderate, 3, True)}")
-        if len(weak):
-            lines.append(f"  Почти не влияют (в сумме "
-                         f"{float(share[share < WEAK_SHARE].sum()):.1f} %, "
-                         f"факторов: {len(weak)}): {names(weak, 3)}")
-        if len(mixed):
-            lines.append("  Категориальные факторы влияют по-разному: одни "
-                         "категории повышают прогноз, другие снижают.")
-        lines.append("  Это связь внутри модели, а не доказанная причина.")
-        if (not self._is_tree_type(record.get("model_type"))
-                and record.get("scaler") == "Без масштабирования"):
-            lines.append("  Без масштабирования коэффициенты признаков разного "
-                         "масштаба несопоставимы.")
-        return "\n".join(lines)

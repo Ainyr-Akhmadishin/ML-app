@@ -152,8 +152,14 @@ class PrepTabMixin:
             return
         self.gallery.show_single(data, title)
 
-    def _push_prep_state(self) -> None:
-        """Запоминает данные и состояние кодирования до действия."""
+    def _push_prep_state(self, kind: str = "prep", tab: str = "eda") -> None:
+        """Запоминает данные и состояние кодирования до действия.
+
+        ``kind`` - что за действие («prep» - подготовка, «delete» - удаление
+        факторов, «encoding» - кодирование), ``tab`` - этап, с которого оно
+        сделано: «← Назад» откатывает только действия того этапа, на котором
+        пользователь сейчас находится.
+        """
         df = self.state.df
         if df is None:
             return
@@ -165,9 +171,31 @@ class PrepTabMixin:
             "base_factors": list(self._base_factors),
             "expanded": set(self._expanded_groups),
             "factors": list(self.state.factors),
+            "kind": kind,
+            "tab": tab,
         })
         if len(self._prep_history) > 20:
             self._prep_history.pop(0)
+
+    def _restore_prep_snapshot(self, snapshot: dict) -> None:
+        """Восстанавливает состояние данных из снимка истории."""
+        self.state.df = snapshot["df"]
+        self.state.factors = [f for f in snapshot["factors"]
+                              if f in self.state.df.columns]
+        self._factors_loaded = True
+        self._encoded_groups = dict(snapshot["groups"])
+        self._encoded_label = snapshot["label"]
+        self._base_df = snapshot["base_df"]
+        self._base_factors = list(snapshot["base_factors"])
+        self._expanded_groups = set(snapshot["expanded"])
+        self.refresh()
+
+    def _last_action_on(self, tab: str, kinds: tuple[str, ...]) -> dict | None:
+        """Последний снимок истории, сделанный на этапе ``tab``."""
+        for snapshot in reversed(self._prep_history):
+            if snapshot.get("tab") == tab and snapshot.get("kind") in kinds:
+                return snapshot
+        return None
 
     def _apply_prep_result(self, df: pd.DataFrame, message: str) -> None:
         if self.state.target and self.state.target not in df.columns:
@@ -345,14 +373,29 @@ class PrepTabMixin:
         if not self._prep_history:
             return
         snapshot = self._prep_history.pop()
-        self.state.df = snapshot["df"]
-        self._prep_log = self._prep_log[:-1]
-        self.state.factors = [f for f in snapshot["factors"]
-                              if f in self.state.df.columns]
-        self._factors_loaded = True
-        self._encoded_groups = dict(snapshot["groups"])
-        self._encoded_label = snapshot["label"]
-        self._base_df = snapshot["base_df"]
-        self._base_factors = list(snapshot["base_factors"])
-        self._expanded_groups = set(snapshot["expanded"])
-        self.refresh()
+        if snapshot.get("kind") == "encoding":
+            # «Отменить кодирование» - отдельное действие: снимаем только
+            # кодирование, не трогая удаления/подготовку.
+            self.state.df = snapshot["df"]
+            self._base_df = snapshot["base_df"]
+            self._base_factors = list(snapshot["base_factors"])
+        else:
+            self._prep_log = self._prep_log[:-1]
+        self._restore_prep_snapshot(snapshot)
+
+    def undo_last_action(self, tab: str, kinds: tuple[str, ...]) -> bool:
+        """Откатывает последнее действие этапа ``tab`` (если оно было).
+
+        Снимок ищется с конца истории: действие могло быть сделано раньше
+        других на соседнем этапе - тогда снимается именно оно, а более
+        поздние чужие действия остаются.
+        """
+        for index in range(len(self._prep_history) - 1, -1, -1):
+            snapshot = self._prep_history[index]
+            if snapshot.get("tab") == tab and snapshot.get("kind") in kinds:
+                del self._prep_history[index]
+                if snapshot.get("kind") == "prep":
+                    self._prep_log = self._prep_log[:-1]
+                self._restore_prep_snapshot(snapshot)
+                return True
+        return False

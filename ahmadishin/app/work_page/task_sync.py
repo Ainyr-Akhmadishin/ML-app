@@ -9,7 +9,8 @@ from PyQt5.QtWidgets import (
 
 from ..core.ml import (
     auto_factors, split_parts, class_coverage, class_balance,
-    CLASS_MULTI_METRICS, CLASS_BINARY_METRICS, default_positive_class
+    CLASS_MULTI_METRICS, CLASS_BINARY_METRICS, default_positive_class,
+    split_limits, split_limits_text
 )
 
 from .helpers import _clean_factors, _set_headers
@@ -62,6 +63,74 @@ class TaskSyncMixin:
         """Способ разбиения выборок, выбранный в параметрах модели."""
         return self.cmb_split_mode.currentText() or "Стратификация"
 
+    def _apply_split_limits(self) -> None:
+        """Ограничивает доли нарезки под размер датасета.
+
+        Маленькому датасету нельзя отдавать под тест/валидацию большой
+        процент: выборки станут слишком короткими. Test - остаток после train
+        и валидации, поэтому максимумы спинбоксов считаются так, чтобы после
+        нарезки остался хотя бы минимальный test. Подсказка показывается в
+        подсказке полей, а не отдельной строкой под формой.
+        """
+        df = self.state.df
+        rows = 0 if df is None else int(len(df))
+        if rows <= 0:
+            for widget in (self.lbl_m_train, self.spn_train,
+                           self.lbl_m_val, self.spn_val):
+                widget.setToolTip("")
+            return
+        limits = split_limits(rows)
+        classification = (getattr(self.state, "task_type", "")
+                          == "Классификация")
+        min_test = limits["min_test"] / rows
+        # Округление вниз для максимумов и вверх для минимумов: иначе
+        # граница округлится в «неудобную» сторону и обучение упадёт на
+        # комбинации, которую форма только что разрешила.
+        def floor2(x: float) -> float:
+            return max(0.0, int(x * 100 + 1e-9) / 100)
+
+        def ceil2(x: float) -> float:
+            return min(1.0, -int(-x * 100 - 1e-9) / 100)
+        # Валидация оставляет место тесту и хотя бы 20 % на обучение.
+        val_hi = floor2(min(limits["max_val"],
+                            max(0.0, 1.0 - min_test - 0.2)))
+        val_min = ceil2(limits["min_val"] / rows) if limits["min_val"] else 0.0
+        for spin in (self.spn_val, self.spn_cv_val):
+            spin.blockSignals(True)
+            spin.setMaximum(val_hi)
+            if spin.value() > val_hi + 1e-9:
+                spin.setValue(val_hi)
+            # Малое ненулевое значение не проходит минимум объектов:
+            # притягиваем к 0 (без валидации) или к минимуму.
+            if 0 < spin.value() < val_min - 1e-9:
+                spin.setValue(val_min if val_min <= val_hi else 0.0)
+            spin.blockSignals(False)
+        val = float(self.spn_val.value()) if classification else 0.0
+        # test = 1 - train - val: train не может съесть весь остаток
+        # (test >= min_test) и не может отдать под test больше max_test.
+        train_lo = max(0.05, ceil2(1.0 - limits["max_test"] - val))
+        train_hi = max(0.05, floor2(min(0.98, 1.0 - min_test - val)))
+        if train_lo > train_hi:
+            train_lo = train_hi
+        for spin in (self.spn_train, self.spn_cv_train):
+            spin.blockSignals(True)
+            spin.setMinimum(train_lo)
+            spin.setMaximum(train_hi)
+            if spin.value() < train_lo - 1e-9:
+                spin.setValue(train_lo)
+            elif spin.value() > train_hi + 1e-9:
+                spin.setValue(train_hi)
+            spin.blockSignals(False)
+        hint = split_limits_text(rows) + (
+            "" if classification else " В регрессии валидация не используется.")
+        for widget in (self.lbl_m_train, self.spn_train,
+                       self.lbl_m_val, self.spn_val):
+            widget.setToolTip(hint)
+        # Границы могли подрезать доли - предпросмотр классов должен
+        # соответствовать фактическим значениям в спинбоксах.
+        if hasattr(self, "tbl_split_coverage"):
+            self._refresh_split_preview()
+
     @staticmethod
     def _sync_tree_controls(algo: str, widgets: list) -> None:
         """Параметры дерева видны только для дерева решений."""
@@ -76,8 +145,13 @@ class TaskSyncMixin:
         if previous is not None and previous != task:
             # Модель обучалась под другой тип задачи - она не применима.
             self._model_result = None
+            # Отложенные в память модели другого типа задачи тоже не нужны.
+            self._session_models = []
             self._eval_threshold_value = None
             self._eval_locked = False
+            # Название по умолчанию содержало прежнюю задачу - сбрасываем,
+            # чтобы новое имя не врало про тип задачи.
+            self.ed_model_name.clear()
             for widget in (self.tbl_confusion, self.tbl_predictions):
                 self._reset_table(widget)
         self.state.task_type = task
@@ -138,20 +212,26 @@ class TaskSyncMixin:
             self._set_classification_blocks_visible(False)
             self.lbl_result_threshold.setText("")
         self._sync_confusion_class_visibility()
+        self._apply_split_limits()
         self._refresh_split_preview()
         self._sync_eda_balance_visibility(classification)
 
         # Взвешивание классов: только классификация.
         # Подсказка с фактическим дисбалансом ставится в _sync_balanced_hint.
-        for widget in (self.chk_balanced, self.lbl_balanced_hint):
-            widget.setVisible(classification)
+        self.chk_balanced.setVisible(classification)
+        self.chk_eda_balanced.setVisible(classification)
         if not classification:
             self.chk_balanced.setChecked(False)
+            self.chk_eda_balanced.setChecked(False)
         self._fill_positive_classes()
 
     def _sync_eda_balance_visibility(self, classification: bool) -> None:
         """Проверка дисбаланса - только для классификации."""
         self.btn_eda_balance.setVisible(classification)
+        # Галочка «Учитывать дисбаланс классов» на подвкладке баланса.
+        self.chk_eda_balanced.setVisible(classification)
+        if not classification:
+            self.chk_eda_balanced.setChecked(False)
         if not classification:
             self.edaStack.setCurrentWidget(self.page_eda_main)
             self.lbl_eda_balance_summary.setText("")
@@ -182,9 +262,14 @@ class TaskSyncMixin:
         """Список метрик зависит от бинарной/многоклассовой задачи."""
         current = self.cmb_eval_metric.currentText()
         if binary is None:
-            source = self._model_result or {}
+            source = self._eval_source() if hasattr(self, "_eval_source") else {}
+            if not source:
+                source = self._model_result or {}
             binary = bool(source.get("binary", True))
         names = CLASS_BINARY_METRICS if binary else CLASS_MULTI_METRICS
+        if self.chk_eda_balanced.isChecked():
+            # При взвешивании классов accuracy вводит в заблуждение.
+            names = tuple(name for name in names if name != "Accuracy")
         self.cmb_eval_metric.blockSignals(True)
         self.cmb_eval_metric.clear()
         self.cmb_eval_metric.addItems(names)
@@ -196,6 +281,12 @@ class TaskSyncMixin:
             idx = self.cmb_eval_metric.findText("F1")
         self.cmb_eval_metric.setCurrentIndex(max(0, idx))
         self.cmb_eval_metric.blockSignals(False)
+
+    def _on_eda_balanced_toggled(self, checked: bool) -> None:
+        """Галочка «Дисбаланс классов»: список метрик и подсказки."""
+        if getattr(self.state, "task_type", "") == "Классификация":
+            self._rebuild_metric_choices()
+        self._sync_balanced_hint()
 
     def _sync_task_algo(self) -> None:
         """Алгоритмы обучения соответствуют типу задачи.
@@ -294,29 +385,29 @@ class TaskSyncMixin:
                 "редким классам. Работает для логистической регрессии и дерева "
                 "решений; учитывается и при кросс-валидации.")
         self.chk_balanced.setToolTip(base)
+        self.chk_eda_balanced.setToolTip(
+            base + "\n\nПри включённой галочке модель обучается со "
+            "взвешиванием классов.")
         classification = (getattr(self.state, "task_type", "")
                           == "Классификация")
         df = self.state.df
         target = self.state.target
         if (not classification or df is None or df.empty or not target
                 or target not in df.columns):
-            self.lbl_balanced_hint.setText("веса: n / (классы × частота)")
-            self.lbl_balanced_hint.setStyleSheet("")
-            self.lbl_balanced_hint.setToolTip(base)
+            self.chk_balanced.setToolTip(base)
             return
         balance = class_balance(df[target])
         ratio = float(balance.get("ratio", 1.0))
         if balance.get("imbalanced"):
             text = (f"Дисбаланс {ratio:.1f}:1 - включите взвешивание, "
                     "если не хотите, чтобы модель игнорировала редкие классы.")
-            self.lbl_balanced_hint.setText(f"дисбаланс {ratio:.1f}:1")
-            self.lbl_balanced_hint.setStyleSheet("color: #b45309;")
         else:
             text = (f"Дисбаланса нет (отношение {ratio:.1f}:1) - "
                     "взвешивание обычно не требуется.")
-            self.lbl_balanced_hint.setText(f"баланс {ratio:.1f}:1")
-            self.lbl_balanced_hint.setStyleSheet("color: #2f6f4e;")
-        self.lbl_balanced_hint.setToolTip(base + "\n\n" + text)
+        self.chk_balanced.setToolTip(base + "\n\n" + text)
+        self.chk_eda_balanced.setToolTip(
+            base + "\n\n" + text + "\n\nПри включённой галочке модель "
+            "обучается со взвешиванием классов.")
 
     def _fill_coverage_table(self, coverage: dict | None,
                              table: QTableWidget | None = None) -> None:

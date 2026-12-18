@@ -117,6 +117,13 @@ CREATE TABLE IF NOT EXISTS metric_value (
     conf     REAL
 );
 
+CREATE TABLE IF NOT EXISTS model_blob (
+    model_id INTEGER PRIMARY KEY REFERENCES model(id),
+    payload  BLOB,
+    format   TEXT,
+    sklearn_version TEXT
+);
+
 CREATE TABLE IF NOT EXISTS chart (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id    INTEGER,
@@ -163,6 +170,10 @@ class Database:
             "CREATE TABLE IF NOT EXISTS split_class ("
             " model_id INTEGER REFERENCES model(id), part TEXT,"
             " class TEXT, n_objects INTEGER)")
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS model_blob ("
+            " model_id INTEGER PRIMARY KEY REFERENCES model(id),"
+            " payload BLOB, format TEXT, sklearn_version TEXT)")
         con.commit()
 
     def _connect(self) -> sqlite3.Connection:
@@ -305,6 +316,48 @@ class Database:
                 " VALUES (?,?,?,?,?)", rows,
             )
 
+    def save_model_blob(self, model_id: int, artifact: dict) -> None:
+        """Сериализует модель + препроцессор в BLOB для повторного применения."""
+        import io
+        import joblib
+        try:
+            import sklearn
+            version = sklearn.__version__
+        except Exception:
+            version = ""
+        buffer = io.BytesIO()
+        joblib.dump(artifact, buffer, compress=3)
+        payload = buffer.getvalue()
+        with self._connect() as con:
+            con.execute(
+                "INSERT OR REPLACE INTO model_blob"
+                " (model_id, payload, format, sklearn_version) VALUES (?,?,?,?)",
+                (model_id, sqlite3.Binary(payload), "joblib", version),
+            )
+
+    def load_model_blob(self, model_id: int) -> dict | None:
+        """Возвращает артефакт модели или None, если его нет/не удалось прочитать."""
+        import io
+        import joblib
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT payload, format FROM model_blob WHERE model_id=?",
+                (model_id,),
+            ).fetchone()
+        if not row or row[0] is None:
+            return None
+        try:
+            return joblib.load(io.BytesIO(bytes(row[0])))
+        except Exception:
+            return None
+
+    def has_model_blob(self, model_id: int) -> bool:
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT 1 FROM model_blob WHERE model_id=?", (model_id,),
+            ).fetchone()
+        return row is not None
+
     def save_metrics(self, model_id: int, metrics: dict, split: tuple,
                      ci: dict | None = None, n_boot: int = 0,
                      conf: float = 0.95) -> None:
@@ -381,6 +434,32 @@ class Database:
             )
             columns = [d[0] for d in cur.description]
             return [dict(zip(columns, row)) for row in cur.fetchall()]
+
+    def list_all_models(self) -> list[dict]:
+        """Все сохранённые модели (для формы тестирования)."""
+        with self._connect() as con:
+            cur = con.execute(
+                "SELECT m.id, m.name, m.model_type, m.encoder, m.scaler,"
+                " m.n_features, m.task_id,"
+                " CASE WHEN b.model_id IS NULL THEN 0 ELSE 1 END AS has_blob,"
+                " t.name AS task_name, t.target AS target"
+                " FROM model m LEFT JOIN model_blob b ON b.model_id = m.id"
+                " LEFT JOIN task t ON t.id = m.task_id"
+                " ORDER BY m.id DESC",
+            )
+            columns = [d[0] for d in cur.description]
+            records = [dict(zip(columns, row)) for row in cur.fetchall()]
+        for record in records:
+            record["task_type"] = self.model_task_type(record.get("model_type"))
+        return records
+
+    @staticmethod
+    def model_task_type(model_type: str | None) -> str:
+        """Тип задачи по алгоритму модели."""
+        text = str(model_type or "").lower()
+        return ("Классификация"
+                if ("классификац" in text or "логистич" in text)
+                else "Регрессия")
 
     def load_model(self, model_id: int) -> dict:
         with self._connect() as con:
@@ -459,7 +538,7 @@ class Database:
     def delete_model(self, model_id: int) -> None:
         with self._connect() as con:
             for table in ("weight", "metric_value", "split_info",
-                          "split_class", "model_param"):
+                          "split_class", "model_param", "model_blob"):
                 con.execute(f"DELETE FROM {table} WHERE model_id=?", (model_id,))
             con.execute("DELETE FROM model WHERE id=?", (model_id,))
 

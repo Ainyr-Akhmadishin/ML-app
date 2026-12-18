@@ -104,6 +104,7 @@ class HomePage(QWidget):
         self.btn_load.clicked.connect(self._load_dialog)
         self.btn_work.clicked.connect(self.window.go_work)
         self.btn_partner.clicked.connect(self.window.go_partner)
+        self.btn_test.clicked.connect(self.window.go_model_test)
         self.cmb_target1.currentTextChanged.connect(self._on_target_changed)
         self.cmb_type1.currentTextChanged.connect(
             lambda _t: self._on_task_type_changed(self.cmb_type1, self.cmb_target1))
