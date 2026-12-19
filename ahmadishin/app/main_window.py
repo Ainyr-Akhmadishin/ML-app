@@ -20,7 +20,7 @@ class MainWindow(QMainWindow):
         self.resize(1440, 900)
 
         root = Path(__file__).resolve().parent.parent.parent
-        self.state = AppState(db=Database(root / "data" / "app.db"))
+        self.state = AppState(db=Database(root / "data" / "app_old.db"))
         self._saved = None
 
         self.stack = QStackedWidget()
