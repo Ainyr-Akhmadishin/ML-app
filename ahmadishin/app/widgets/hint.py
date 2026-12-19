@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QColor, QPalette
+from PyQt5.QtCore import Qt, QTimer
+from PyQt5.QtGui import QColor, QCursor, QPalette
 from PyQt5.QtWidgets import QApplication, QLabel
 
 
@@ -26,11 +26,21 @@ class HintLabel(QLabel):
         self.setPalette(palette)
 
 
-def show_html_hint(owner, anchor, pos, html: str, max_width: int = 520) -> None:
+def hide_html_hint(owner) -> None:
+    timer = getattr(owner, "_html_hint_timer", None)
+    if timer is not None:
+        timer.stop()
+        timer.deleteLater()
+        owner._html_hint_timer = None
     old = getattr(owner, "_html_hint", None)
     if old is not None:
         old.hide()
         old.deleteLater()
+        owner._html_hint = None
+
+
+def show_html_hint(owner, anchor, pos, html: str, max_width: int = 520) -> None:
+    hide_html_hint(owner)
     label = HintLabel(html)
     label.setParent(owner, Qt.ToolTip)
     label.setAttribute(Qt.WA_ShowWithoutActivating, True)
@@ -49,10 +59,19 @@ def show_html_hint(owner, anchor, pos, html: str, max_width: int = 520) -> None:
     label.raise_()
     owner._html_hint = label
 
+    timer = QTimer(owner)
+    timer.setInterval(200)
 
-def hide_html_hint(owner) -> None:
-    old = getattr(owner, "_html_hint", None)
-    if old is not None:
-        old.hide()
-        old.deleteLater()
-        owner._html_hint = None
+    def _check_alive() -> None:
+        try:
+            if (QApplication.activeWindow() is None
+                    or anchor is None
+                    or not anchor.isVisible()
+                    or not anchor.rect().contains(anchor.mapFromGlobal(QCursor.pos()))):
+                hide_html_hint(owner)
+        except RuntimeError:
+            hide_html_hint(owner)
+
+    timer.timeout.connect(_check_alive)
+    timer.start()
+    owner._html_hint_timer = timer
