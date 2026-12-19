@@ -3,7 +3,7 @@
  <class>HomePage</class>
  <widget class="QWidget" name="HomePage">
   <property name="geometry">
-   <rect><x>0</x><y>0</y><width>1500</width><height>900</height></rect>
+   <rect><x>0</x><y>0</y><width>1440</width><height>900</height></rect>
   </property>
   <layout class="QVBoxLayout" name="rootLayout">
    <property name="spacing"><number>0</number></property>
@@ -16,194 +16,322 @@
      <property name="widgetResizable"><bool>true</bool></property>
      <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
      <widget class="QWidget" name="content">
-      <layout class="QVBoxLayout" name="contentLayout">
-       <property name="spacing"><number>14</number></property>
-       <property name="leftMargin"><number>22</number></property>
-       <property name="topMargin"><number>18</number></property>
-       <property name="rightMargin"><number>22</number></property>
-       <property name="bottomMargin"><number>18</number></property>
+      <layout class="QHBoxLayout" name="centerRow" stretch="1,18,1">
+       <property name="spacing"><number>0</number></property>
+       <property name="leftMargin"><number>24</number></property>
+       <property name="topMargin"><number>28</number></property>
+       <property name="rightMargin"><number>24</number></property>
+       <property name="bottomMargin"><number>28</number></property>
        <item>
-        <widget class="QFrame" name="headerCard">
-         <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
-         <layout class="QVBoxLayout" name="headerLayout">
-          <property name="spacing"><number>10</number></property>
-          <property name="leftMargin"><number>16</number></property>
-          <property name="topMargin"><number>14</number></property>
-          <property name="rightMargin"><number>16</number></property>
-          <property name="bottomMargin"><number>14</number></property>
+        <spacer name="leftOuterSpacer">
+         <property name="orientation"><enum>Qt::Horizontal</enum></property>
+         <property name="sizeHint" stdset="0"><size><width>10</width><height>20</height></size></property>
+        </spacer>
+       </item>
+       <item>
+        <widget class="QWidget" name="centerWrap" native="true">
+         <property name="maximumSize"><size><width>1460</width><height>16777215</height></size></property>
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Preferred">
+           <horstretch>0</horstretch><verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <layout class="QVBoxLayout" name="contentLayout">
+          <property name="spacing"><number>18</number></property>
+          <property name="leftMargin"><number>0</number></property>
+          <property name="topMargin"><number>0</number></property>
+          <property name="rightMargin"><number>0</number></property>
+          <property name="bottomMargin"><number>0</number></property>
+
           <item>
-           <layout class="QHBoxLayout" name="headerRow1">
-            <property name="spacing"><number>14</number></property>
+           <layout class="QHBoxLayout" name="titleBar">
+            <property name="spacing"><number>12</number></property>
             <item>
-             <widget class="QPushButton" name="btn_load">
-              <property name="minimumSize"><size><width>200</width><height>34</height></size></property>
-              <property name="text"><string>Загрузить датасет (CSV)</string></property>
-             </widget>
+             <layout class="QVBoxLayout" name="titleCol">
+              <property name="spacing"><number>4</number></property>
+              <item>
+               <widget class="QLabel" name="lbl_app_title">
+                <property name="text"><string>Анализ данных и машинное обучение</string></property>
+                <property name="styleSheet">
+                 <string notr="true">color: #1f2b22; background: transparent; font-size: 24px; font-weight: 700;</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QLabel" name="lbl_app_sub">
+                <property name="text"><string>УУНиТ · кафедра АСУ · гр. ИВТ-ИСУ-302Б · Ахмадишин А.А., Мусина А.Р.</string></property>
+                <property name="styleSheet">
+                 <string notr="true">color: #667062; background: transparent; font-size: 13px;</string>
+                </property>
+               </widget>
+              </item>
+             </layout>
             </item>
             <item>
-             <widget class="QLabel" name="lbl_status">
-              <property name="text"><string>Данные не загружены</string></property>
-             </widget>
-            </item>
-            <item>
-             <spacer name="headerSpacer1">
+             <spacer name="titleSpacer">
               <property name="orientation"><enum>Qt::Horizontal</enum></property>
-              <property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property>
+              <property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property>
              </spacer>
             </item>
            </layout>
           </item>
+
           <item>
-           <layout class="QHBoxLayout" name="headerRow2">
-            <property name="spacing"><number>8</number></property>
-            <item>
-             <widget class="QLabel" name="lbl_sep"><property name="text"><string>Разделитель:</string></property></widget>
-            </item>
-            <item>
-             <widget class="QComboBox" name="cmb_sep">
-              <property name="minimumSize"><size><width>90</width><height>0</height></size></property>
-              <property name="maximumSize"><size><width>90</width><height>16777215</height></size></property>
-             </widget>
-            </item>
-            <item><spacer name="sp1"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeType"><enum>QSizePolicy::Fixed</enum></property><property name="sizeHint" stdset="0"><size><width>10</width><height>20</height></size></property></spacer></item>
-            <item>
-             <widget class="QLabel" name="lbl_enc"><property name="text"><string>Кодировка:</string></property></widget>
-            </item>
-            <item>
-             <widget class="QComboBox" name="cmb_enc">
-              <property name="minimumSize"><size><width>120</width><height>0</height></size></property>
-              <property name="maximumSize"><size><width>120</width><height>16777215</height></size></property>
-             </widget>
-            </item>
-            <item><spacer name="sp2"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeType"><enum>QSizePolicy::Fixed</enum></property><property name="sizeHint" stdset="0"><size><width>16</width><height>20</height></size></property></spacer></item>
-            <item>
-             <spacer name="headerSpacer2">
-              <property name="orientation"><enum>Qt::Horizontal</enum></property>
-              <property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property>
-             </spacer>
-            </item>
-           </layout>
+           <widget class="QFrame" name="headerCard">
+            <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
+            <layout class="QVBoxLayout" name="headerLayout">
+             <property name="spacing"><number>14</number></property>
+             <property name="leftMargin"><number>24</number></property>
+             <property name="topMargin"><number>22</number></property>
+             <property name="rightMargin"><number>24</number></property>
+             <property name="bottomMargin"><number>22</number></property>
+             <item>
+              <layout class="QHBoxLayout" name="headerRow1">
+               <property name="spacing"><number>16</number></property>
+               <item>
+                <widget class="QPushButton" name="btn_load">
+                 <property name="minimumSize"><size><width>230</width><height>44</height></size></property>
+                 <property name="text"><string>Загрузить датасет (CSV)</string></property>
+                 <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+                 <property name="styleSheet">
+                  <string notr="true">QPushButton { background: #3e5b46; color: #fcfaf3; border: 1px solid #3e5b46; border-radius: 8px; padding: 10px 22px; font-size: 14px; font-weight: 600; }
+QPushButton:hover { background: #2f4736; border-color: #2f4736; }
+QPushButton:pressed { background: #25382a; }</string>
+                 </property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QLabel" name="lbl_status">
+                 <property name="text"><string>Данные не загружены</string></property>
+                 <property name="wordWrap"><bool>true</bool></property>
+                 <property name="styleSheet"><string notr="true">color: #667062; font-size: 13px; background: transparent;</string></property>
+                </widget>
+               </item>
+               <item>
+                <spacer name="headerSpacer1">
+                 <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                 <property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property>
+                </spacer>
+               </item>
+              </layout>
+             </item>
+             <item>
+              <layout class="QHBoxLayout" name="headerRow2">
+               <property name="spacing"><number>10</number></property>
+               <item>
+                <widget class="QLabel" name="lbl_sep">
+                 <property name="text"><string>Разделитель:</string></property>
+                 <property name="styleSheet"><string notr="true">color: #465045; font-size: 13px; background: transparent;</string></property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QComboBox" name="cmb_sep">
+                 <property name="minimumSize"><size><width>90</width><height>36</height></size></property>
+                 <property name="maximumSize"><size><width>90</width><height>16777215</height></size></property>
+                 <property name="styleSheet"><string notr="true">font-size: 13px;</string></property>
+                </widget>
+               </item>
+               <item>
+                <spacer name="sp1">
+                 <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                 <property name="sizeType"><enum>QSizePolicy::Fixed</enum></property>
+                 <property name="sizeHint" stdset="0"><size><width>18</width><height>20</height></size></property>
+                </spacer>
+               </item>
+               <item>
+                <widget class="QLabel" name="lbl_enc">
+                 <property name="text"><string>Кодировка:</string></property>
+                 <property name="styleSheet"><string notr="true">color: #465045; font-size: 13px; background: transparent;</string></property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QComboBox" name="cmb_enc">
+                 <property name="minimumSize"><size><width>120</width><height>36</height></size></property>
+                 <property name="maximumSize"><size><width>120</width><height>16777215</height></size></property>
+                 <property name="styleSheet"><string notr="true">font-size: 13px;</string></property>
+                </widget>
+               </item>
+               <item>
+                <spacer name="headerSpacer2">
+                 <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                 <property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property>
+                </spacer>
+               </item>
+              </layout>
+             </item>
+            </layout>
+           </widget>
+          </item>
+
+          <item>
+           <widget class="QFrame" name="themeCard">
+            <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
+            <layout class="QVBoxLayout" name="themeLayout">
+             <property name="spacing"><number>14</number></property>
+             <property name="leftMargin"><number>24</number></property>
+             <property name="topMargin"><number>22</number></property>
+             <property name="rightMargin"><number>24</number></property>
+             <property name="bottomMargin"><number>22</number></property>
+             <item>
+              <widget class="QLabel" name="lbl_theme">
+               <property name="text"><string>Описание набора данных и тема работы</string></property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QTextEdit" name="txt_description">
+               <property name="minimumSize"><size><width>0</width><height>92</height></size></property>
+               <property name="maximumSize"><size><width>16777215</width><height>104</height></size></property>
+               <property name="styleSheet"><string notr="true">font-size: 13px;</string></property>
+               <property name="placeholderText"><string>Например: датасет товаров Sephora — прогнозирование цены товара и покупательского спроса.</string></property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QFrame" name="dividerLine">
+               <property name="minimumSize"><size><width>0</width><height>1</height></size></property>
+               <property name="maximumSize"><size><width>16777215</width><height>1</height></size></property>
+               <property name="styleSheet"><string notr="true">background: #d4d9c9; border: none;</string></property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QLabel" name="lbl_tasks">
+               <property name="text"><string>Две задачи анализа</string></property>
+              </widget>
+             </item>
+             <item>
+              <layout class="QGridLayout" name="tasksGrid">
+               <property name="horizontalSpacing"><number>12</number></property>
+               <property name="verticalSpacing"><number>12</number></property>
+               <item row="0" column="0">
+                <widget class="QLabel" name="lbl_task1">
+                 <property name="text"><string>Задача 1:</string></property>
+                 <property name="styleSheet"><string notr="true">color: #1f2b22; font-size: 13px; font-weight: 600; background: transparent;</string></property>
+                </widget>
+               </item>
+               <item row="0" column="1">
+                <widget class="QLineEdit" name="ed_task1">
+                 <property name="minimumSize"><size><width>320</width><height>38</height></size></property>
+                 <property name="styleSheet"><string notr="true">font-size: 13px;</string></property>
+                 <property name="placeholderText"><string>Название задачи 1</string></property>
+                </widget>
+               </item>
+               <item row="0" column="2">
+                <widget class="QLabel" name="lbl_goal1">
+                 <property name="text"><string>Цель:</string></property>
+                 <property name="styleSheet"><string notr="true">color: #465045; font-size: 13px; background: transparent;</string></property>
+                </widget>
+               </item>
+               <item row="0" column="3">
+                <widget class="QComboBox" name="cmb_target1">
+                 <property name="minimumSize"><size><width>230</width><height>38</height></size></property>
+                 <property name="styleSheet"><string notr="true">font-size: 13px;</string></property>
+                </widget>
+               </item>
+               <item row="0" column="4">
+                <widget class="QComboBox" name="cmb_type1">
+                 <property name="minimumSize"><size><width>165</width><height>38</height></size></property>
+                 <property name="styleSheet"><string notr="true">font-size: 13px;</string></property>
+                </widget>
+               </item>
+
+               <item row="1" column="0">
+                <widget class="QLabel" name="lbl_task2">
+                 <property name="text"><string>Задача 2:</string></property>
+                 <property name="styleSheet"><string notr="true">color: #1f2b22; font-size: 13px; font-weight: 600; background: transparent;</string></property>
+                </widget>
+               </item>
+               <item row="1" column="1">
+                <widget class="QLineEdit" name="ed_task2">
+                 <property name="minimumSize"><size><width>320</width><height>38</height></size></property>
+                 <property name="styleSheet"><string notr="true">font-size: 13px;</string></property>
+                 <property name="placeholderText"><string>Название задачи 2</string></property>
+                </widget>
+               </item>
+               <item row="1" column="2">
+                <widget class="QLabel" name="lbl_goal2">
+                 <property name="text"><string>Цель:</string></property>
+                 <property name="styleSheet"><string notr="true">color: #465045; font-size: 13px; background: transparent;</string></property>
+                </widget>
+               </item>
+               <item row="1" column="3">
+                <widget class="QComboBox" name="cmb_target2">
+                 <property name="minimumSize"><size><width>230</width><height>38</height></size></property>
+                 <property name="styleSheet"><string notr="true">font-size: 13px;</string></property>
+                </widget>
+               </item>
+               <item row="1" column="4">
+                <widget class="QComboBox" name="cmb_type2">
+                 <property name="minimumSize"><size><width>165</width><height>38</height></size></property>
+                 <property name="styleSheet"><string notr="true">font-size: 13px;</string></property>
+                </widget>
+               </item>
+              </layout>
+             </item>
+            </layout>
+           </widget>
+          </item>
+
+          <item>
+           <widget class="QFrame" name="navCard">
+            <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
+            <layout class="QHBoxLayout" name="navLayout" stretch="1,1,1">
+             <property name="spacing"><number>14</number></property>
+             <property name="leftMargin"><number>24</number></property>
+             <property name="topMargin"><number>22</number></property>
+             <property name="rightMargin"><number>24</number></property>
+             <property name="bottomMargin"><number>22</number></property>
+             <item>
+              <widget class="QPushButton" name="btn_work">
+               <property name="minimumSize"><size><width>0</width><height>54</height></size></property>
+               <property name="text"><string>Форма 1 (Ахмадишин)</string></property>
+               <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+               <property name="styleSheet">
+                <string notr="true">QPushButton { background: #3e5b46; color: #fcfaf3; border: 1px solid #3e5b46; border-radius: 10px; padding: 10px 18px; font-size: 14px; font-weight: 600; }
+QPushButton:hover { background: #2f4736; border-color: #2f4736; }
+QPushButton:pressed { background: #25382a; }</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_partner">
+               <property name="minimumSize"><size><width>0</width><height>54</height></size></property>
+               <property name="text"><string>Форма 2 (Мусина)</string></property>
+               <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+               <property name="styleSheet">
+                <string notr="true">QPushButton { background: #3e5b46; color: #fcfaf3; border: 1px solid #3e5b46; border-radius: 10px; padding: 10px 18px; font-size: 14px; font-weight: 600; }
+QPushButton:hover { background: #2f4736; border-color: #2f4736; }
+QPushButton:pressed { background: #25382a; }</string>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_test">
+               <property name="minimumSize"><size><width>0</width><height>54</height></size></property>
+               <property name="text"><string>Протестировать модели</string></property>
+               <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
+               <property name="styleSheet">
+                <string notr="true">QPushButton { background: #e8ece1; color: #25382a; border: 1.5px solid #c0cab4; border-radius: 10px; padding: 10px 18px; font-size: 14px; font-weight: 600; }
+QPushButton:hover { background: #dbe2d2; border-color: #9fad90; }
+QPushButton:pressed { background: #ced7c3; }</string>
+               </property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+
+          <item>
+           <spacer name="bottomSpacer">
+            <property name="orientation"><enum>Qt::Vertical</enum></property>
+            <property name="sizeHint" stdset="0"><size><width>20</width><height>24</height></size></property>
+           </spacer>
           </item>
          </layout>
         </widget>
        </item>
        <item>
-        <widget class="QFrame" name="themeCard">
-         <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
-         <layout class="QVBoxLayout" name="themeLayout">
-          <property name="spacing"><number>10</number></property>
-          <property name="leftMargin"><number>16</number></property>
-          <property name="topMargin"><number>14</number></property>
-          <property name="rightMargin"><number>16</number></property>
-          <property name="bottomMargin"><number>14</number></property>
-          <item>
-           <widget class="QLabel" name="lbl_theme">
-            <property name="text"><string>Описание набора данных и тема работы</string></property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QTextEdit" name="txt_description">
-            <property name="minimumSize"><size><width>0</width><height>90</height></size></property>
-            <property name="maximumSize"><size><width>16777215</width><height>90</height></size></property>
-            <property name="placeholderText"><string>Например: набор содержит данные о товарах и отзывах; тема работы - прогнозирование цены товара по его характеристикам.</string></property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QLabel" name="lbl_tasks">
-            <property name="text"><string>Две задачи регрессии</string></property>
-           </widget>
-          </item>
-          <item>
-           <layout class="QGridLayout" name="tasksGrid">
-            <property name="horizontalSpacing"><number>10</number></property>
-            <property name="verticalSpacing"><number>8</number></property>
-            <item row="0" column="0">
-             <widget class="QLabel" name="lbl_task1"><property name="text"><string>Задача 1:</string></property></widget>
-            </item>
-            <item row="0" column="1">
-             <widget class="QLineEdit" name="ed_task1">
-              <property name="placeholderText"><string>Название задачи 1</string></property>
-             </widget>
-            </item>
-            <item row="0" column="2">
-             <widget class="QLabel" name="lbl_goal1"><property name="text"><string>Цель:</string></property></widget>
-            </item>
-            <item row="0" column="3">
-             <widget class="QComboBox" name="cmb_target1">
-              <property name="minimumSize"><size><width>240</width><height>0</height></size></property>
-             </widget>
-            </item>
-            <item row="0" column="4">
-             <widget class="QComboBox" name="cmb_type1">
-              <property name="minimumSize"><size><width>130</width><height>0</height></size></property>
-             </widget>
-            </item>
-            <item row="1" column="0">
-             <widget class="QLabel" name="lbl_task2"><property name="text"><string>Задача 2:</string></property></widget>
-            </item>
-            <item row="1" column="1">
-             <widget class="QLineEdit" name="ed_task2">
-              <property name="placeholderText"><string>Название задачи 2</string></property>
-             </widget>
-            </item>
-            <item row="1" column="2">
-             <widget class="QLabel" name="lbl_goal2"><property name="text"><string>Цель:</string></property></widget>
-            </item>
-            <item row="1" column="3">
-             <widget class="QComboBox" name="cmb_target2">
-              <property name="minimumSize"><size><width>240</width><height>0</height></size></property>
-             </widget>
-            </item>
-            <item row="1" column="4">
-             <widget class="QComboBox" name="cmb_type2">
-              <property name="minimumSize"><size><width>130</width><height>0</height></size></property>
-             </widget>
-            </item>
-           </layout>
-          </item>
-         </layout>
-        </widget>
-       </item>
-       <item>
-        <widget class="QFrame" name="navCard">
-         <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
-         <layout class="QVBoxLayout" name="navLayout">
-          <property name="spacing"><number>10</number></property>
-          <property name="leftMargin"><number>16</number></property>
-          <property name="topMargin"><number>14</number></property>
-          <property name="rightMargin"><number>16</number></property>
-          <property name="bottomMargin"><number>14</number></property>
-          <item>
-           <layout class="QHBoxLayout" name="navButtons">
-            <property name="spacing"><number>10</number></property>
-            <item>
-             <widget class="QPushButton" name="btn_work">
-              <property name="minimumSize"><size><width>0</width><height>46</height></size></property>
-              <property name="text"><string>Форма 1 (Ахмадишин)</string></property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QPushButton" name="btn_partner">
-              <property name="minimumSize"><size><width>0</width><height>46</height></size></property>
-              <property name="text"><string>Форма 2 (Мусина)</string></property>
-             </widget>
-            </item>
-           </layout>
-          </item>
-          <item>
-           <widget class="QPushButton" name="btn_test">
-            <property name="minimumSize"><size><width>0</width><height>36</height></size></property>
-            <property name="text"><string>Протестировать модели</string></property>
-            <property name="cursor"><cursorShape>PointingHandCursor</cursorShape></property>
-           </widget>
-          </item>
-         </layout>
-        </widget>
-       </item>
-       <item>
-        <spacer name="bottomSpacer">
-         <property name="orientation"><enum>Qt::Vertical</enum></property>
-         <property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property>
+        <spacer name="rightOuterSpacer">
+         <property name="orientation"><enum>Qt::Horizontal</enum></property>
+         <property name="sizeHint" stdset="0"><size><width>10</width><height>20</height></size></property>
         </spacer>
        </item>
       </layout>
