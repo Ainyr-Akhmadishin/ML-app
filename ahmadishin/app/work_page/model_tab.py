@@ -529,8 +529,13 @@ class ModelTabMixin:
             result["confusion"] = confusion
             if test_metrics:
                 result.setdefault("metrics", {})["test"] = test_metrics
+            artifact = result.get("artifact") or {}
+            used_factors = list(artifact.get("used_factors")
+                                or artifact.get("factors")
+                                or result.get("factors") or [])
             state.db.save_model_params(model_id, {
                 "classes": classes,
+                "used_factors": used_factors,
                 "class_mode": result.get("class_mode", ""),
                 "binary": binary,
                 "imbalanced": result.get("imbalanced", False),
@@ -544,6 +549,15 @@ class ModelTabMixin:
                 "confusion": confusion,
                 "class_coverage": result.get("class_coverage"),
             })
+        else:
+            artifact = result.get("artifact") or {}
+            used_factors = list(artifact.get("used_factors")
+                                or artifact.get("factors")
+                                or result.get("factors") or [])
+            if used_factors:
+                state.db.save_model_params(model_id, {
+                    "used_factors": used_factors,
+                })
         state.db.save_metrics(model_id, result["metrics"], result["split"],
                               ci=result.get("ci"), n_boot=result.get("n_boot", 0),
                               conf=result.get("conf", 0.95))

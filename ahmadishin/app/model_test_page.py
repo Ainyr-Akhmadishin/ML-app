@@ -8,7 +8,8 @@ from PyQt5.QtWidgets import (
 
 from .widgets.hint import hide_html_hint, show_html_hint
 from .core.ml import (
-    format_formula, formula_html, linear_formula, predict_with_artifact
+    format_formula, formula_html, linear_formula, predict_with_artifact,
+    restrict_artifact
 )
 from .ui_loader import load_ui
 
@@ -112,7 +113,6 @@ class ModelTestPage(QWidget):
         record = db.load_model(model_id) or {}
         self._record = record
         artifact = db.load_model_blob(model_id) if hasattr(db, "load_model_blob") else None
-        self._artifact = artifact
 
         if not artifact:
             self.lbl_model_info.setText(
@@ -127,8 +127,12 @@ class ModelTestPage(QWidget):
             self.btn_predict.setEnabled(False)
             return
 
+        params = record.get("params") or {}
+        saved = params.get("used_factors") or params.get("factors") or []
+        artifact = restrict_artifact(artifact, saved)
+        self._artifact = artifact
         task = artifact.get("task", "Регрессия")
-        factors = list(artifact.get("factors") or [])
+        factors = list(artifact.get("used_factors") or artifact.get("factors") or [])
         target = artifact.get("target", "")
         self._threshold = float(record.get("threshold", 0.5) or 0.5)
         self.lbl_model_info.setText(
@@ -194,18 +198,21 @@ class ModelTestPage(QWidget):
             enc = encoders.get(name, artifact.get("encoder", "One-Hot"))
             if is_cat and enc in ("Ordinal", "Бинарное") and categories.get(name):
                 widget = QComboBox()
-                widget.addItems([str(v) for v in categories[name]])
+                widget.addItem("", "")
+                for value in categories[name]:
+                    widget.addItem(str(value), str(value))
                 widget.setMinimumWidth(260)
             elif is_cat and enc == "One-Hot" and tops.get(name):
                 widget = QComboBox()
                 widget.setEditable(True)
-                widget.addItems([str(v) for v in tops[name]])
+                widget.addItem("", "")
+                for value in tops[name]:
+                    widget.addItem(str(value), str(value))
                 widget.setMinimumWidth(260)
             else:
                 widget = QLineEdit()
                 widget.setMinimumWidth(260)
-                widget.setPlaceholderText(
-                    "категория" if is_cat else "число")
+                widget.setPlaceholderText("категория" if is_cat else "число")
             self._inputs[name] = widget
             row_layout.addWidget(widget)
             row_layout.addStretch(1)
@@ -225,7 +232,11 @@ class ModelTestPage(QWidget):
         values: dict = {}
         for name, widget in self._inputs.items():
             if isinstance(widget, QComboBox):
-                values[name] = widget.currentText().strip()
+                if widget.isEditable():
+                    values[name] = widget.currentText().strip()
+                else:
+                    data = widget.currentData()
+                    values[name] = "" if data is None else str(data).strip()
             else:
                 values[name] = widget.text().strip()
         return values
@@ -235,15 +246,6 @@ class ModelTestPage(QWidget):
             return
         values = self._collect_values()
         artifact = self._artifact
-        factors = list(artifact.get("factors") or [])
-        categorical = set(artifact.get("categorical") or [])
-        missing = [f for f in factors
-                   if f not in categorical and not str(values.get(f, "")).strip()]
-        if missing:
-            QMessageBox.warning(
-                self, "Тестирование модели",
-                "Заполните числовые факторы: " + ", ".join(missing))
-            return
         try:
             from PyQt5.QtWidgets import QApplication
             QApplication.setOverrideCursor(Qt.WaitCursor)

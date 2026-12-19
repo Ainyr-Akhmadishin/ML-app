@@ -818,15 +818,112 @@ def _encode(df: pd.DataFrame, factors: list[str], categorical: list[str],
             fitted_tops, fitted_encoders)
 
 
+def _used_factors(factors: list[str], keep: list[str]) -> list[str]:
+    ordered = sorted((str(f) for f in factors), key=len, reverse=True)
+    used: set[str] = set()
+    for column in keep:
+        name = str(column)
+        if name in factors:
+            used.add(name)
+            continue
+        for factor in ordered:
+            if name.startswith(factor + "_"):
+                used.add(factor)
+                break
+    return [str(f) for f in factors if str(f) in used]
+
+
+def _training_fill_values(frame: pd.DataFrame, factors: list[str],
+                          categorical: list[str]) -> dict:
+    values: dict = {}
+    cat_set = set(categorical)
+    for factor in factors:
+        if factor not in frame.columns:
+            continue
+        series = frame[factor]
+        if factor in cat_set:
+            text = series.dropna().astype(str).str.strip()
+            text = text[text != ""]
+            modes = text.mode()
+            values[factor] = str(modes.iloc[0]) if len(modes) else "пропуск"
+        else:
+            numeric = pd.to_numeric(series, errors="coerce")
+            median = numeric.median()
+            values[factor] = (float(median) if pd.notna(median) else 0.0)
+    return values
+
+
+def _is_blank_value(value) -> bool:
+    if value is None:
+        return True
+    try:
+        if bool(pd.isna(value)):
+            return True
+    except (TypeError, ValueError):
+        pass
+    return str(value).strip() == ""
+
+
+def used_factor_list(artifact: dict, saved: list[str] | None = None) -> list[str]:
+    raw = [str(f) for f in (artifact.get("factors") or [])]
+    keep = [str(k) for k in (artifact.get("keep") or [])]
+    explicit = ([str(f) for f in (artifact.get("used_factors") or [])]
+                or [str(f) for f in (saved or [])])
+    if explicit:
+        chosen = set(explicit)
+        if raw:
+            return [f for f in raw if f in chosen]
+        return explicit
+    if keep and raw:
+        return _used_factors(raw, keep)
+    return raw
+
+
+def restrict_artifact(artifact: dict, saved: list[str] | None = None) -> dict:
+    factors = used_factor_list(artifact, saved)
+    if not factors:
+        return artifact
+    chosen = set(factors)
+    out = dict(artifact)
+    out["factors"] = factors
+    out["used_factors"] = factors
+    for key in ("categorical", "tops", "categories", "encoders", "means",
+                "fill_values"):
+        mapping = artifact.get(key)
+        if isinstance(mapping, dict):
+            out[key] = {k: v for k, v in mapping.items() if k in chosen}
+        elif isinstance(mapping, (list, tuple, set)):
+            out[key] = [v for v in mapping if v in chosen]
+    return out
+
+
 def _fit_pipeline(frames: dict[str, pd.DataFrame], y_train: pd.Series,
                   factors: list[str], categorical: list[str], encoder: str,
                   scaler_name: str, algo: str,
                   tree_params: dict | None = None,
                   balanced: bool = False):
-    (X_train_enc, means, fallback, cats, tops,
-     encoders) = _encode(frames["train"], factors, categorical, encoder, y_train)
-    encoded = {}
+    cat_set = set(categorical)
+    fill_values = _training_fill_values(frames["train"], factors, categorical)
+    filled: dict[str, pd.DataFrame] = {}
     for name, frame in frames.items():
+        part = frame.copy()
+        for factor in factors:
+            if factor not in part.columns:
+                continue
+            series = part[factor]
+            if factor in cat_set:
+                text = series.astype(object)
+                blank = text.map(_is_blank_value)
+                part[factor] = text.where(~blank, fill_values[factor])
+            else:
+                numeric = pd.to_numeric(series, errors="coerce")
+                part[factor] = numeric.fillna(fill_values[factor])
+        filled[name] = part
+
+    (X_train_enc, means, fallback, cats, tops,
+     encoders) = _encode(filled["train"], factors, categorical, encoder, y_train)
+    encoded = {}
+    for name, frame in filled.items():
         if name == "train":
             continue
         part, _, _, _, _, _ = _encode(frame, factors, categorical, encoder, None,
@@ -836,6 +933,10 @@ def _fit_pipeline(frames: dict[str, pd.DataFrame], y_train: pd.Series,
     keep = [c for c in X_train_enc.columns if X_train_enc[c].std(ddof=0) > 0]
     if not keep:
         raise ValueError("После кодирования не осталось признаков.")
+    used = _used_factors(factors, keep)
+    if not used:
+        raise ValueError("После кодирования не осталось признаков.")
+    used_set = set(used)
 
     X_train_enc = X_train_enc[keep].fillna(0.0)
     matrices = {"train": X_train_enc.to_numpy()}
@@ -867,15 +968,17 @@ def _fit_pipeline(frames: dict[str, pd.DataFrame], y_train: pd.Series,
         "scaler_name": scaler_name,
         "algo": algo,
         "tree_params": tree_params,
-        "factors": list(factors),
-        "categorical": list(categorical),
+        "factors": list(used),
+        "used_factors": list(used),
+        "categorical": [c for c in categorical if c in used_set],
         "encoder": encoder,
         "keep": list(keep),
-        "means": {k: v.to_dict() for k, v in means.items()},
+        "means": {k: v.to_dict() for k, v in means.items() if k in used_set},
         "fallback": float(fallback),
-        "categories": {k: list(v) for k, v in cats.items()},
-        "tops": {k: list(v) for k, v in tops.items()},
-        "encoders": dict(encoders),
+        "categories": {k: list(v) for k, v in cats.items() if k in used_set},
+        "tops": {k: list(v) for k, v in tops.items() if k in used_set},
+        "encoders": {k: v for k, v in encoders.items() if k in used_set},
+        "fill_values": {k: fill_values[k] for k in used},
     }
     return model, keep, matrices, artifact
 
@@ -1105,12 +1208,27 @@ def _display_names(artifact: dict, keep: list[str]) -> dict[str, str]:
 
 
 def predict_with_artifact(artifact: dict, values: dict, threshold: float | None = None) -> dict:
-    factors = list(artifact.get("factors") or [])
+    keep = [str(k) for k in (artifact.get("keep") or [])]
+    factors = used_factor_list(artifact)
     if not factors:
         raise ValueError("В артефакте модели не сохранён список факторов.")
-    row = {f: values.get(f, "") for f in factors}
-    frame = pd.DataFrame([row], columns=factors)
     categorical = list(artifact.get("categorical") or [])
+    fill_values = artifact.get("fill_values") or {}
+    row = {}
+    for factor in factors:
+        raw = values.get(factor, "")
+        if _is_blank_value(raw):
+            row[factor] = (str(fill_values.get(factor, "пропуск"))
+                           if factor in categorical
+                           else float(fill_values.get(factor, 0.0)))
+        elif factor in categorical:
+            row[factor] = str(raw).strip()
+        else:
+            numeric = pd.to_numeric(pd.Series([raw]), errors="coerce").iloc[0]
+            if pd.isna(numeric):
+                numeric = fill_values.get(factor, 0.0)
+            row[factor] = float(numeric)
+    frame = pd.DataFrame([row], columns=factors)
     encoder = artifact.get("encoder", "One-Hot")
     means = {k: pd.Series(v) for k, v in (artifact.get("means") or {}).items()}
     fallback = artifact.get("fallback", 0.0)
@@ -1121,7 +1239,6 @@ def predict_with_artifact(artifact: dict, values: dict, threshold: float | None 
     encoded, _, _, _, _, _ = _encode(
         frame, factors, categorical, encoder, None,
         means, fallback, cats, tops, encoders)
-    keep = list(artifact.get("keep") or [])
     if not keep:
         raise ValueError("В артефакте модели не сохранён список признаков.")
     encoded = encoded.reindex(columns=keep, fill_value=0.0).fillna(0.0)
@@ -2350,7 +2467,7 @@ def train_model(df: pd.DataFrame, target: str, factors: list[str], algo: str, sc
         "algo": algo,
         "task": task,
         "target": target,
-        "factors": list(factors),
+        "factors": list(artifact.get("used_factors") or artifact.get("factors") or factors),
         "is_tree": is_tree,
         "tree": tree_params,
         "scaler": scaler_name,
@@ -2373,7 +2490,7 @@ def train_model(df: pd.DataFrame, target: str, factors: list[str], algo: str, sc
         "val_predictions": val_rows,
         "confusion": confusion,
         "n_factors": len(keep),
-        "n_source": len(factors),
+        "n_source": len(artifact.get("used_factors") or factors),
         "split": (int(len(matrices["train"])),
                   0 if X_val is None else int(len(matrices["val"])),
                   int(len(matrices["test"]))),
