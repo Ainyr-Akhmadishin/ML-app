@@ -1,8 +1,8 @@
-"""Вкладка «Модель»: обучение, перебор кандидатов, сохранение модели."""
 from __future__ import annotations
 
 import numpy as np
 
+from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QBrush, QColor
 from PyQt5.QtWidgets import QMessageBox, QTableWidgetItem
 
@@ -35,7 +35,7 @@ class ModelTabMixin:
         factors = self._current_factors()
         if factors is None:
             return
-        # Галочка «Дисбаланс классов» на ИАД принудительно включает взвешивание.
+
         if self.chk_eda_balanced.isChecked() and not self.chk_balanced.isChecked():
             self.chk_balanced.blockSignals(True)
             self.chk_balanced.setChecked(True)
@@ -63,19 +63,19 @@ class ModelTabMixin:
             return
 
         self._model_result = result
-        # Запоминаем доли нарезки и seed той модели, что реально обучена:
-        # запомненная в память модель должна сохраняться со своими долями,
-        # даже если пользователь потом покрутит спинбоксы.
+
+
+
         result["train_share"] = float(self.spn_train.value())
         result["val_share"] = (float(self.spn_val.value())
                                if getattr(state, "task_type", "") == "Классификация"
                                else 0.0)
         result["seed"] = int(self.spn_seed.value())
-        # Имя модели по умолчанию - задача + алгоритм: при сохранении сразу
-        # видно, какую задачу решает модель. Своё имя не перезаписываем.
+
+
         if not self.ed_model_name.text().strip():
             self.ed_model_name.setText(self._default_model_name(result))
-        # Пропорции графика зависят от размера контейнера.
+
         self._coef_result = result
         if getattr(state, "task_type", "") == "Классификация":
             self._eval_locked = False
@@ -88,7 +88,7 @@ class ModelTabMixin:
             self.show_eval_model()
             self._sync_eval_stack()
         else:
-            self._fill_regression_metrics(result)
+            self.show_eval_model()
             self._sync_eval_stage()
             self._sync_eval_stack()
             self._show_eval_formula()
@@ -96,13 +96,17 @@ class ModelTabMixin:
 
     @staticmethod
     def _default_model_name(result: dict) -> str:
-        """Имя по умолчанию: решаемая задача + алгоритм и препроцессинг."""
         task = result.get("task") or "Регрессия"
-        return (f"{task}: {result['algo']} · {result['encoder']} · "
-                f"{result['scaler']}")
+        target = str(result.get("target") or "").strip()
+        algo = result.get("algo") or "Модель"
+        if not target:
+            return (f"{task}: {algo} · {result.get('encoder', '')} · "
+                    f"{result.get('scaler', '')}")
+        action = ("предсказывает класс" if task == "Классификация"
+                  else "прогнозирует")
+        return f"{task}: {action} «{target}» · {algo}"
 
     def _prepare_thresholds_from(self, result: dict) -> None:
-        """Список порогов из вероятностей валидации; без неё - из теста."""
         rows = result.get("val_predictions") or []
         if not rows:
             rows = result.get("predictions") or []
@@ -120,7 +124,6 @@ class ModelTabMixin:
         self._fill_thresholds(values, threshold)
 
     def _select_current_model(self) -> None:
-        """Помечает в списке только что обученную модель как источник «Оценки»."""
         combo = self.cmb_eval_model
         combo.blockSignals(True)
         if combo.findData(None) < 0:
@@ -129,7 +132,6 @@ class ModelTabMixin:
         combo.blockSignals(False)
 
     def open_cv_mode(self) -> None:
-        """Открывает подбор: нижняя панель заменяется рабочим столом кросс-валидации."""
         if not self._cv_results:
             self.cmb_cv_algo.setCurrentText(self.cmb_algo.currentText())
             self.cmb_cv_scaler.setCurrentText(self.cmb_scaler.currentText())
@@ -144,7 +146,15 @@ class ModelTabMixin:
             self.spn_cv_train.setValue(self.spn_train.value())
             self.spn_cv_val.setValue(self.spn_val.value())
             self.spn_cv_seed.setValue(self.spn_seed.value())
+            self.cmb_cv_split_mode.setCurrentText(self.cmb_split_mode.currentText())
+            self.chk_cv_balanced.setChecked(
+                bool(self.chk_balanced.isChecked()
+                     or self.chk_eda_balanced.isChecked()))
+            current_pos = self.positive_class()
+            if current_pos and self.cmb_cv_pos_class.findText(current_pos) >= 0:
+                self.cmb_cv_pos_class.setCurrentText(current_pos)
         self.ed_cv_name.clear()
+        self._sync_candidates_hint()
         self.modelStack.setCurrentWidget(self.page_cv)
         self._sync_cv_controls()
 
@@ -160,6 +170,9 @@ class ModelTabMixin:
             "train_share": self.spn_cv_train.value(),
             "val_share": self.spn_cv_val.value(),
             "seed": self.spn_cv_seed.value(),
+            "split_mode": self.cmb_cv_split_mode.currentText() or "Стратификация",
+            "balanced": self.chk_cv_balanced.isChecked(),
+            "positive_class": self.cv_positive_class(),
             "tree": self._tree_params(
                 self.spn_cv_tree_depth, self.spn_cv_tree_split,
                 self.spn_cv_tree_leaf, self.spn_cv_tree_leaves),
@@ -176,24 +189,23 @@ class ModelTabMixin:
             return
 
         config = self._candidate_config()
+
+
+        self._sync_cv_balanced_check()
+        config["balanced"] = self.chk_cv_balanced.isChecked()
         if not config["name"]:
             config["name"] = self._short_label(
-                config, getattr(state, "task_type", "Регрессия"))
-        # Галочка «Дисбаланс классов» на ИАД принудительно включает взвешивание.
-        if self.chk_eda_balanced.isChecked() and not self.chk_balanced.isChecked():
-            self.chk_balanced.blockSignals(True)
-            self.chk_balanced.setChecked(True)
-            self.chk_balanced.blockSignals(False)
-
+                config, getattr(state, "task_type", "Регрессия"),
+                getattr(state, "target", ""))
         try:
             result = compare_candidates(
                 state.df, state.target, factors, [config],
                 folds=self.spn_cv_folds.value(),
                 strategy=self.cmb_cv_strategy.currentText(),
                 task=getattr(state, "task_type", "Регрессия"),
-                balanced=self.chk_balanced.isChecked(),
-                split_mode=self.split_mode(),
-                positive_class=self.positive_class(),
+                balanced=bool(config.get("balanced")),
+                split_mode=config.get("split_mode") or "Стратификация",
+                positive_class=config.get("positive_class"),
             )[0]
         except Exception as exc:
             QMessageBox.warning(self, "Модель", str(exc))
@@ -206,8 +218,8 @@ class ModelTabMixin:
         self.ed_cv_name.clear()
 
     @staticmethod
-    def _short_label(item: dict, task: str | None = None) -> str:
-        """Короткая подпись кандидата: задача, алгоритм, масштаб, кодирование."""
+    def _short_label(item: dict, task: str | None = None,
+                     target: str | None = None) -> str:
         scaler = {"StandardScaler": "Std", "MinMaxScaler": "MinMax",
                   "RobustScaler": "Robust", "Без масштабирования": "без масшт."}.get(
                       item["scaler"], item["scaler"])
@@ -222,7 +234,10 @@ class ModelTabMixin:
                 parts.append(f"листьев {leaves}")
         parts.extend((scaler, item["encoder"]))
         label = " · ".join(parts)
-        return f"{task}: {label}" if task else label
+        if task:
+            head = f"{task}: «{target}»" if target else task
+            return f"{head} · {label}"
+        return label
 
     def remove_candidate(self) -> None:
         row = self.tbl_candidates.currentRow()
@@ -264,6 +279,8 @@ class ModelTabMixin:
                 (f"{item['train_share']:.2f}/{item['val_share']:.2f} · "
                  + ("hold-out" if item.get("strategy") == "hold-out"
                     else f"{item['folds']}-fold")
+                 + (f" · {item['split_mode']}"
+                    if item.get("split_mode") else "")
                  + (" · взвеш." if item.get("balanced") else "")),
                 *(f"{item['metrics'][m][0]:.4f}" for m in names),
             ]
@@ -283,6 +300,8 @@ class ModelTabMixin:
             table.selectRow(best)
         self._cv_width = table.viewport().width()
         _balance_columns(table)
+
+        table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         row_h = 30
         head = table.horizontalHeader().height() + 2 * table.frameWidth() + 10
         max_rows = max(2, (250 - head) // row_h)
@@ -292,7 +311,23 @@ class ModelTabMixin:
         rest = max(240, self.cvSplitter.height() - height - 52)
         self.cvSplitter.setSizes([height + 52, rest])
         self.lbl_cv_count.setText(f"Кандидатов: {len(results)}")
+        self._sync_candidates_hint()
         self._sync_cv_controls()
+
+    def _sync_candidates_hint(self) -> None:
+        classification = (getattr(self.state, "task_type", "")
+                          == "Классификация")
+        parts = [f"Способ разбиения: {self._cv_config_mode()}"]
+        if classification and self.chk_cv_balanced.isChecked():
+            parts.append("взвешивание классов: вкл.")
+        self.lbl_cv_hint.setText(" · ".join(parts))
+
+    def _cv_config_mode(self) -> str:
+        strategy = self.cmb_cv_strategy.currentText()
+        if strategy == "hold-out":
+            return "hold-out (обучение на train, проверка на валидации)"
+        return (f"{self.spn_cv_folds.value()}-fold · "
+                f"{self.cmb_cv_split_mode.currentText()}")
 
     def _sync_cv_controls(self) -> None:
         row = self.tbl_candidates.currentRow()
@@ -314,7 +349,7 @@ class ModelTabMixin:
             bool(item.get("multi_class")) for item in results)
         metric_list = (CLASS_SUMMARY_METRICS
                        if classification else METRICS)
-        # В многоклассе «F1» и «Precision/Recall» - macro-усреднения.
+
         titles = ({m: (f"{m} (macro)" if multi else m)
                    for m in metric_list} if classification else None)
         values = {metric: [item["metrics"][metric][0] for item in results]
@@ -334,13 +369,12 @@ class ModelTabMixin:
         self._sync_cv_controls()
 
     def apply_candidate(self) -> None:
-        """Переносит настройки выбранного кандидата в обучение и закрывает подбор."""
         row = self.tbl_candidates.currentRow()
         if not 0 <= row < len(self._cv_results):
             return
         item = self._cv_results[row]
-        # Кандидат мог быть добавлен до скрытия деревьев: если алгоритма нет
-        # в списке выбора, оставляем текущий, а не сбрасываем комбо в -1.
+
+
         if self.cmb_algo.findText(item["algo"]) >= 0:
             self.cmb_algo.setCurrentText(item["algo"])
         self.cmb_scaler.setCurrentText(item["scaler"])
@@ -354,25 +388,25 @@ class ModelTabMixin:
         self.spn_val.setValue(item["val_share"])
         self.spn_seed.setValue(item["seed"])
         self.chk_balanced.setChecked(bool(item.get("balanced", False)))
+        mode = item.get("split_mode")
+        if mode and self.cmb_split_mode.findText(mode) >= 0:
+            self.cmb_split_mode.setCurrentText(mode)
+        pos = item.get("positive_class")
+        if pos and self.cmb_pos_class.findText(pos) >= 0:
+            self.cmb_pos_class.setCurrentText(pos)
         self.ed_model_name.setText(item.get("name", ""))
         self.close_cv_mode()
 
     def remember_model(self) -> None:
-        """Откладывает обученную модель в память для сравнения.
-
-        Это НЕ сохранение в базу: модель живёт в списке «Оценки» до конца
-        сессии и попадает на график сравнения. В базу она попадёт только по
-        кнопке «Сохранить модель» на вкладке «Оценка».
-        """
         result = self._model_result
         if not result:
             QMessageBox.information(self, "Модель", "Сначала обучите модель.")
             return
-        # Имя берём из поля; если пусто - по умолчанию (задача + алгоритм).
+
         name = self.ed_model_name.text().strip() or self._default_model_name(result)
         entry = dict(result)
         entry["name"] = name
-        # Повторное «запомнить» того же результата не плодит дубли.
+
         if result.get("session_id"):
             self._refresh_models()
             QMessageBox.information(
@@ -382,7 +416,7 @@ class ModelTabMixin:
         entry["session_id"] = f"mem-{len(self._session_models) + 1}"
         self._session_models.append(entry)
         result["session_id"] = entry["session_id"]
-        # Открываем запомненную модель в «Оценке» и обновляем сравнение.
+
         self._refresh_models(select_session=entry["session_id"])
         QMessageBox.information(
             self, "Модель",
@@ -390,12 +424,6 @@ class ModelTabMixin:
             "Окончательно сохранить её можно на вкладке «Оценка».")
 
     def _selected_eval_model(self) -> dict | None:
-        """Модель, выбранная в «Оценке», если её ещё можно сохранить.
-
-        Источник для итогового сохранения в базу: запомненная в памяти или
-        последняя обученная. Уже сохранённую из БД запись повторно не
-        сохраняем - вернётся ``None``.
-        """
         data = self.cmb_eval_model.currentData()
         if data is None:
             return self._model_result
@@ -404,14 +432,12 @@ class ModelTabMixin:
         return None
 
     def _session_model(self, session_id: str | None) -> dict | None:
-        """Запись из «оперативной памяти» по её идентификатору."""
         if not session_id:
             return None
         return next((m for m in self._session_models
                      if m.get("session_id") == session_id), None)
 
     def _select_session_model(self, session_id: str) -> None:
-        """Выбирает запомненную модель в комбобоксе «Оценки»."""
         combo = self.cmb_eval_model
         index = combo.findData(session_id)
         if index >= 0:
@@ -420,11 +446,6 @@ class ModelTabMixin:
             combo.blockSignals(False)
 
     def _record_for_data(self, data) -> dict:
-        """Запись модели по значению `currentData` комбобокса «Оценки».
-
-        ``None`` - текущая обученная модель, ``"mem-N"`` - модель из памяти,
-        число - сохранённая модель из базы.
-        """
         if data is None:
             return self._model_result or {}
         if isinstance(data, str) and data.startswith("mem-"):
@@ -434,7 +455,6 @@ class ModelTabMixin:
         return {}
 
     def save_model(self, checked: bool = False, *, select: bool = True) -> None:
-        """Окончательно сохраняет модель (выбранную в «Оценке») в базу."""
         state = self.state
         if not self._model_result and not self._session_models:
             QMessageBox.information(self, "Модель", "Сначала обучите модель.")
@@ -445,7 +465,7 @@ class ModelTabMixin:
                 self, "Модель",
                 "Выберите модель для сохранения на вкладке «Оценка».")
             return
-        # Повторную запись того же сохранённого результата не дублируем.
+
         if result.get("saved_model_id"):
             QMessageBox.information(
                 self, "Модель",
@@ -453,8 +473,8 @@ class ModelTabMixin:
                 "новую модель, чтобы сохранить отдельную версию.")
             return
         if state.task_id is None:
-            # Сохранение доступно и без явной задачи: создаём её на месте,
-            # чтобы модель после оценки не терялась.
+
+
             if not state.has_data:
                 QMessageBox.warning(self, "Модель",
                                     "Сначала загрузите данные и задайте цель.")
@@ -469,12 +489,12 @@ class ModelTabMixin:
 
         name = result.get("name")
         if not name and result is self._model_result:
-            # Прямое сохранение обученной модели: берём имя из поля «Название».
+
             name = self.ed_model_name.text().strip()
         if not name:
             name = self._default_model_name(result)
-        # Доли нарезки берём у самой модели: запомненная в память могла быть
-        # обучена при других значениях спинбоксов.
+
+
         train_share = float(result.get("train_share", self.spn_train.value()))
         if getattr(state, "task_type", "") == "Классификация":
             val_share = float(result.get("val_share", self.spn_val.value()))
@@ -490,8 +510,8 @@ class ModelTabMixin:
         )
         state.db.save_weights(model_id, result["coefs"])
         if getattr(state, "task_type", "") == "Классификация":
-            # Порог фиксируется тот, что выбран в «Оценке»; метрики и матрица
-            # пересчитываются на тесте именно при этом пороге.
+
+
             classes = result.get("classes", [])
             binary = bool(result.get("binary", True))
             threshold = self._eval_threshold()
@@ -528,14 +548,14 @@ class ModelTabMixin:
                               ci=result.get("ci"), n_boot=result.get("n_boot", 0),
                               conf=result.get("conf", 0.95))
         state.db.save_split_classes(model_id, result.get("class_coverage"))
-        # Модель + препроцессор в BLOB: позволяет применять её на новых данных.
+
         if result.get("artifact"):
             try:
                 state.db.save_model_blob(model_id, result["artifact"])
             except Exception:
                 pass
-        # Помечаем: этот результат уже сохранён и не должен дублироваться
-        # на графике метрик как отдельная «Текущая модель».
+
+
         result["saved_model_id"] = model_id
         self._refresh_models(select_id=model_id if select else None)
         self._sync_eval_stage()
@@ -554,21 +574,25 @@ class ModelTabMixin:
             combo.blockSignals(True)
             combo.clear()
             for record in items:
-                combo.addItem(record["name"] or f"Модель {record['id']}", record["id"])
+                label = record["name"] or f"Модель {record['id']}"
+                target = str(record.get("target") or "").strip()
+                if target and target not in label:
+                    label = f"{label} · цель: {target}"
+                combo.addItem(label, record["id"])
             if combo is self.cmb_eval_model:
-                # Запомненные в памяти модели - сверху, чтобы их можно было
-                # сравнить и окончательно сохранить.
+
+
                 for entry_model in self._session_models:
                     if not self._is_session_compatible(entry_model, classification):
                         continue
                     if entry_model.get("saved_model_id"):
-                        # Уже сохранена в базу - показываем её оттуда.
+
                         continue
                     label = entry_model.get("name") or "Модель (в памяти)"
                     combo.addItem(f"[в памяти] {label}", entry_model["session_id"])
-                # Текущая обученная модель показывается отдельной строкой,
-                # только пока она не запомнена и не сохранена (иначе она уже
-                # есть в списке памяти или в базе).
+
+
+
                 current = self._model_result
                 if current and not current.get("session_id") \
                         and not current.get("saved_model_id"):
@@ -582,7 +606,7 @@ class ModelTabMixin:
                 if index >= 0:
                     combo.setCurrentIndex(index)
             combo.blockSignals(False)
-        # Для сохранённой модели порог и метрики тоже должны быть заполнены.
+
         if getattr(self.state, "task_type", "") == "Классификация":
             record = self._eval_source()
             if record and self._is_classification(record):
@@ -597,17 +621,11 @@ class ModelTabMixin:
         self._build_eval_charts()
 
     def _is_session_compatible(self, model: dict, classification: bool) -> bool:
-        """Совпадает ли запомненная модель с текущим типом задачи."""
         is_cls = str(model.get("algo", "")) in CLS_ALGOS or bool(
             model.get("classes"))
         return is_cls == classification
 
     def _show_model(self, result: dict) -> None:
-        """Результат обучения на вкладке «Модель»: график важности.
-
-        Таблица весов здесь не дублируется: она есть на вкладке
-        «Интерпретация», а слева внизу остаётся только график на всю ширину.
-        """
         is_tree = bool(result.get("is_tree"))
         self.model_gallery.show_single(
             plots.coef_bar(result["coefs"],

@@ -145,176 +145,169 @@
     </widget>
    </item>
    <item>
-    <widget class="QFrame" name="formulaCard">
-     <property name="frameShape">
-      <enum>QFrame::NoFrame</enum>
+    <layout class="QHBoxLayout" name="splitRow">
+     <property name="spacing">
+      <number>12</number>
      </property>
-     <layout class="QVBoxLayout" name="formulaCardLayout">
-      <property name="spacing">
-       <number>8</number>
-      </property>
-      <property name="leftMargin">
-       <number>16</number>
-      </property>
-      <property name="topMargin">
-       <number>14</number>
-      </property>
-      <property name="rightMargin">
-       <number>16</number>
-      </property>
-      <property name="bottomMargin">
-       <number>14</number>
-      </property>
-      <item>
-       <widget class="QLabel" name="lbl_formula_title">
-        <property name="text">
-         <string>Формула модели</string>
+     <item>
+      <widget class="QFrame" name="formulaCard">
+       <property name="frameShape">
+        <enum>QFrame::NoFrame</enum>
+       </property>
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+         <horstretch>1</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <layout class="QVBoxLayout" name="formulaCardLayout">
+        <property name="spacing">
+         <number>8</number>
         </property>
-       </widget>
-      </item>
-      <item>
-       <widget class="QScrollArea" name="formulaScroll">
-        <property name="minimumSize">
-         <size>
-          <width>0</width>
-          <height>120</height>
-         </size>
+        <property name="leftMargin">
+         <number>16</number>
         </property>
-        <property name="maximumSize">
-         <size>
-          <width>16777215</width>
-          <height>320</height>
-         </size>
+        <property name="topMargin">
+         <number>14</number>
         </property>
-        <property name="frameShape">
-         <enum>QFrame::NoFrame</enum>
+        <property name="rightMargin">
+         <number>16</number>
         </property>
-        <property name="widgetResizable">
-         <bool>true</bool>
+        <property name="bottomMargin">
+         <number>14</number>
         </property>
-        <widget class="QWidget" name="formulaHost">
-         <layout class="QVBoxLayout" name="formulaHostLayout">
-          <property name="spacing">
-           <number>0</number>
+        <item>
+         <widget class="QLabel" name="lbl_formula_title">
+          <property name="text">
+           <string>Формула модели</string>
           </property>
-          <property name="leftMargin">
-           <number>0</number>
+         </widget>
+        </item>
+        <item>
+         <widget class="QScrollArea" name="formulaScroll">
+          <property name="frameShape">
+           <enum>QFrame::NoFrame</enum>
           </property>
-          <property name="topMargin">
-           <number>0</number>
+          <property name="widgetResizable">
+           <bool>true</bool>
           </property>
-          <property name="rightMargin">
-           <number>0</number>
-          </property>
-          <property name="bottomMargin">
-           <number>0</number>
-          </property>
-          <item>
-           <widget class="QLabel" name="lbl_formula">
-            <property name="text">
-             <string/>
+          <widget class="QWidget" name="formulaHost">
+           <layout class="QVBoxLayout" name="formulaHostLayout">
+            <property name="spacing">
+             <number>0</number>
             </property>
-            <property name="wordWrap">
-             <bool>true</bool>
+            <property name="leftMargin">
+             <number>0</number>
             </property>
-            <property name="alignment">
-             <set>Qt::AlignLeft|Qt::AlignTop</set>
+            <property name="topMargin">
+             <number>0</number>
             </property>
-            <property name="textInteractionFlags">
-             <set>Qt::TextSelectableByMouse|Qt::LinksAccessibleByMouse</set>
+            <property name="rightMargin">
+             <number>0</number>
             </property>
-           </widget>
-          </item>
-         </layout>
-        </widget>
-       </widget>
-      </item>
-     </layout>
-    </widget>
-   </item>
-   <item>
-    <widget class="QFrame" name="factorsCard">
-     <property name="frameShape">
-      <enum>QFrame::NoFrame</enum>
-     </property>
-     <layout class="QVBoxLayout" name="factorsCardLayout">
-      <property name="spacing">
-       <number>8</number>
-      </property>
-      <property name="leftMargin">
-       <number>16</number>
-      </property>
-      <property name="topMargin">
-       <number>14</number>
-      </property>
-      <property name="rightMargin">
-       <number>16</number>
-      </property>
-      <property name="bottomMargin">
-       <number>14</number>
-      </property>
-      <item>
-       <widget class="QLabel" name="lbl_factors_title">
-        <property name="text">
-         <string>Значения факторов модели</string>
+            <property name="bottomMargin">
+             <number>0</number>
+            </property>
+            <item>
+             <widget class="QLabel" name="lbl_formula">
+              <property name="text">
+               <string/>
+              </property>
+              <property name="wordWrap">
+               <bool>true</bool>
+              </property>
+              <property name="alignment">
+               <set>Qt::AlignLeft|Qt::AlignTop</set>
+              </property>
+              <property name="textInteractionFlags">
+               <set>Qt::TextSelectableByMouse|Qt::LinksAccessibleByMouse</set>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+         </widget>
+        </item>
+       </layout>
+      </widget>
+     </item>
+     <item>
+      <widget class="QFrame" name="factorsCard">
+       <property name="frameShape">
+        <enum>QFrame::NoFrame</enum>
+       </property>
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+         <horstretch>1</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <layout class="QVBoxLayout" name="factorsCardLayout">
+        <property name="spacing">
+         <number>8</number>
         </property>
-       </widget>
-      </item>
-      <item>
-       <widget class="QScrollArea" name="factorsScroll">
-        <property name="minimumSize">
-         <size>
-          <width>0</width>
-          <height>240</height>
-         </size>
+        <property name="leftMargin">
+         <number>16</number>
         </property>
-        <property name="frameShape">
-         <enum>QFrame::NoFrame</enum>
+        <property name="topMargin">
+         <number>14</number>
         </property>
-        <property name="widgetResizable">
-         <bool>true</bool>
+        <property name="rightMargin">
+         <number>16</number>
         </property>
-        <widget class="QWidget" name="factorsHost">
-         <property name="geometry">
-          <rect>
-           <x>0</x>
-           <y>0</y>
-           <width>1364</width>
-           <height>574</height>
-          </rect>
-         </property>
-         <layout class="QVBoxLayout" name="factorsHostLayout">
-          <property name="spacing">
-           <number>6</number>
+        <property name="bottomMargin">
+         <number>14</number>
+        </property>
+        <item>
+         <widget class="QLabel" name="lbl_factors_title">
+          <property name="text">
+           <string>Значения факторов модели</string>
           </property>
-          <property name="leftMargin">
-           <number>0</number>
+         </widget>
+        </item>
+        <item>
+         <widget class="QScrollArea" name="factorsScroll">
+          <property name="frameShape">
+           <enum>QFrame::NoFrame</enum>
           </property>
-          <property name="topMargin">
-           <number>0</number>
+          <property name="widgetResizable">
+           <bool>true</bool>
           </property>
-          <property name="rightMargin">
-           <number>0</number>
-          </property>
-          <property name="bottomMargin">
-           <number>0</number>
-          </property>
-          <item>
-           <widget class="QLabel" name="lbl_factors_empty">
-            <property name="text">
-             <string>Выберите модель - здесь появятся поля для ввода факторов.</string>
+          <widget class="QWidget" name="factorsHost">
+           <layout class="QVBoxLayout" name="factorsHostLayout">
+            <property name="spacing">
+             <number>6</number>
             </property>
-            <property name="wordWrap">
-             <bool>true</bool>
+            <property name="leftMargin">
+             <number>0</number>
             </property>
-           </widget>
-          </item>
-         </layout>
-        </widget>
-       </widget>
-      </item>
-     </layout>
-    </widget>
+            <property name="topMargin">
+             <number>0</number>
+            </property>
+            <property name="rightMargin">
+             <number>0</number>
+            </property>
+            <property name="bottomMargin">
+             <number>0</number>
+            </property>
+            <item>
+             <widget class="QLabel" name="lbl_factors_empty">
+              <property name="text">
+               <string>Выберите модель - здесь появятся поля для ввода факторов.</string>
+              </property>
+              <property name="wordWrap">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+         </widget>
+        </item>
+       </layout>
+      </widget>
+     </item>
+    </layout>
    </item>
    <item>
     <layout class="QHBoxLayout" name="actionRow">

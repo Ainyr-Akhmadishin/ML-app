@@ -1,9 +1,8 @@
-"""Вкладка «Интерпретация»: сохранённая модель, важность признаков, выводы."""
 from __future__ import annotations
 
 import pandas as pd
 
-from PyQt5.QtWidgets import QHeaderView, QMessageBox, QTableWidgetItem
+from PyQt5.QtWidgets import QHeaderView, QMessageBox, QSizePolicy, QTableWidgetItem
 
 from ..core import plots
 from ..core.ml import (
@@ -57,12 +56,6 @@ class InterpretTabMixin:
         self._fill_interp_metrics(record)
 
     def _fill_interp_metrics(self, record: dict | None) -> None:
-        """Все метрики выбранной модели: Train / Валидация / Test / 95 % ДИ.
-
-        Показываются целиком без переключателя, чтобы их было видно при
-        проверке гипотез. Колонки зависят от типа модели: у классификации
-        берутся все метрики (binary/multi), у регрессии - R²/MAE/MSE.
-        """
         table = self.tbl_interp_metrics
         if not record:
             table.setRowCount(0)
@@ -73,16 +66,20 @@ class InterpretTabMixin:
             names = (CLASS_BINARY_METRICS
                      if bool(record.get("binary", True))
                      else CLASS_MULTI_METRICS)
+            headers = ["Метрика", "Train", "Валидация", "Test", "95 % ДИ (test)"]
+            parts = ("train", "val", "test")
         else:
-            names = ("R²", "MAE", "MSE")
-        headers = ["Метрика", "Train", "Валидация", "Test", "95 % ДИ (test)"]
+
+            names = ("MAE", "MSE", "R²")
+            headers = ["Метрика", "Train", "Test", "95 % ДИ (test)"]
+            parts = ("train", "test")
         table.setColumnCount(len(headers))
         table.setHorizontalHeaderLabels(headers)
         table.setRowCount(len(names))
         ci = record.get("ci") or {}
         for r, metric in enumerate(names):
             table.setItem(r, 0, QTableWidgetItem(metric))
-            for c, part in enumerate(("train", "val", "test"), start=1):
+            for c, part in enumerate(parts, start=1):
                 value = self._part_metrics(record, part).get(metric)
                 if value is None:
                     text = "-"
@@ -96,7 +93,7 @@ class InterpretTabMixin:
             bounds = ci.get(metric)
             if metric in CLASS_COUNT_METRICS or metric == "Coverage":
                 bounds = None
-            table.setItem(r, 4, QTableWidgetItem(
+            table.setItem(r, len(parts) + 1, QTableWidgetItem(
                 "-" if not bounds else f"[{bounds[0]:.4f}; {bounds[1]:.4f}]"))
             if metric == "Accuracy" and record.get("imbalanced"):
                 cell = table.item(r, 0)
@@ -107,8 +104,11 @@ class InterpretTabMixin:
         for column in range(table.columnCount()):
             header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
 
+
+        table.setSizePolicy(QSizePolicy.Ignored, table.sizePolicy().verticalPolicy())
+        table.setMinimumWidth(0)
+
     def build_group_chart(self) -> None:
-        """Среднее цели по категориям выбранного признака."""
         state = self.state
         if state.df is None or state.df.empty:
             QMessageBox.warning(self, "График", "Сначала загрузите данные.")
@@ -138,13 +138,6 @@ class InterpretTabMixin:
 
     @staticmethod
     def _feature_groups(series: pd.Series) -> pd.Series:
-        """Числа -> интервалы, текст остаётся категориями.
-
-        Доля числовых значений считается по непустым: pandas из текстовой
-        колонки возвращает одни NaN, из-за чего она ошибочно выглядела бы
-        числовой. Встречающийся среди чисел текст («Unknown») сохраняется
-        отдельной категорией, а не растворяется в интервалах.
-        """
         filled = int(series.notna().sum())
         if not filled:
             return series
@@ -167,7 +160,6 @@ class InterpretTabMixin:
         return "Дерево" in str(model_type)
 
     def _importance_for(self, record: dict) -> pd.DataFrame:
-        """Сводит веса модели к исходным факторам (для таблицы и вывода)."""
         columns = ([str(c) for c in self.state.df.columns]
                    if self.state.df is not None else [])
         signed = not self._is_tree_type(record.get("model_type"))

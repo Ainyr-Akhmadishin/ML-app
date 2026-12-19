@@ -18,7 +18,6 @@ PREFERRED_TARGETS = ("price_usd", "loves_count", "price", "target", "y")
 
 
 def read_csv_smart(path: str, separator: str, encoding: str) -> tuple[pd.DataFrame, str, str]:
-    """Читает CSV, при «авто» перебирает разделители и кодировки."""
     enc = None if encoding == "auto" else encoding
     candidates = [enc] if enc else ["utf-8-sig", "cp1251", "utf-8"]
 
@@ -59,7 +58,6 @@ def guess_target(columns: list[str], df: pd.DataFrame) -> str:
 
 
 def guess_second_target(columns: list[str], df: pd.DataFrame, first: str) -> str:
-    """Вторая цель: колонка без суффикса _id и без утечек."""
     if not columns:
         return first
 
@@ -182,11 +180,6 @@ class HomePage(QWidget):
 
     def _refill_targets(self, target_combo, type_combo, df: pd.DataFrame,
                         primary: bool) -> None:
-        """Заполняет цели по типу задачи.
-
-        Классификация - категориальные столбцы и числовые с малым числом
-        уникальных значений (бинарные 0/1 в том числе).
-        """
         task = type_combo.currentText() or "Регрессия"
         candidates = target_columns(df, task)
         current = target_combo.currentText()

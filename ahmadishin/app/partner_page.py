@@ -49,13 +49,10 @@ class PartnerPage(QWidget):
         font.setBold(True)
         self.lbl_title.setFont(font)
 
-        self.setStyleSheet("QWidget { background: #f3f6fc; }")
-
         self.lbl_title.setText(TITLE_MAIN)
         self.lbl_hint.setText(HINT_MAIN)
 
     def open_form(self) -> None:
-        """Открывает форму: создаётся один раз, дальше переиспользуется."""
         if self.stack.count() == 0:
             QApplication.setOverrideCursor(Qt.WaitCursor)
             QApplication.processEvents()
@@ -89,7 +86,6 @@ class PartnerPage(QWidget):
 
     @staticmethod
     def _relax_sizes(root: QWidget) -> None:
-        """Снимает жёсткие минимальные размеры её формы."""
         root.setMinimumSize(0, 0)
         for label in root.findChildren(QLabel):
             if label.minimumSizeHint().width() > 380:
@@ -104,7 +100,6 @@ class PartnerPage(QWidget):
                 field.setMinimumWidth(170)
 
     def _prepare_db(self, partner_main) -> None:
-        """Импортирует датасет общей формы в её базу, если он изменился."""
         PARTNER_DB.parent.mkdir(parents=True, exist_ok=True)
         db = partner_main.DatabaseManager(str(PARTNER_DB))
 

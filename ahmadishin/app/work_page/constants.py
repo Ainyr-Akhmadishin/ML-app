@@ -1,4 +1,3 @@
-"""Константы и настройки рабочей страницы."""
 from __future__ import annotations
 
 from ..core.ml import CLASS_MULTI_METRICS, CLASS_BINARY_METRICS
@@ -6,8 +5,8 @@ from ..core.ml import CLASS_MULTI_METRICS, CLASS_BINARY_METRICS
 
 ALGOS = ("Линейная регрессия", "Дерево решений")
 CLS_ALGOS = ("Логистическая регрессия", "Дерево классификации")
-# Для выбора в интерфейсе деревья скрыты: код обучения сохранён, старые
-# сохранённые модели-деревья по-прежнему распознаются (по полным ALGOS).
+
+
 ALGOS_SELECTABLE = tuple(a for a in ALGOS if "Дерево" not in a)
 CLS_ALGOS_SELECTABLE = tuple(a for a in CLS_ALGOS if "Дерево" not in a)
 CV_STRATEGIES = ("k-fold", "hold-out")
@@ -19,8 +18,8 @@ FILL_STRATEGIES = ("Авто (медиана / мода)", "Среднее", "М
                    "Удалить строки с пропусками")
 METRICS = ("MAE", "MSE", "R²")
 CLS_METRICS = CLASS_MULTI_METRICS
-# Метрики, которые в многоклассе показываются по выбранному классу (OvR).
-# Остальные (macro/weighted, Coverage) всегда глобальные.
+
+
 PER_CLASS_METRICS = ("Accuracy", "Precision", "Recall", "F1",
                      "TP", "FP", "TN", "FN")
 BINARY_METRICS = CLASS_BINARY_METRICS

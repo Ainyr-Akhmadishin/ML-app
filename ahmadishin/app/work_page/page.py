@@ -1,9 +1,3 @@
-"""Рабочая страница: общий каркас и сборка mixin-модулей.
-
-Логика разложена по вкладкам: dataset_tab, prep_tab, factors_tab,
-model_tab, eval_tab, interpret_tab; переключение режима задачи -
-task_sync. Здесь остаются инициализация, раскладка и перерисовка
-графиков."""
 from __future__ import annotations
 
 import pandas as pd
@@ -11,7 +5,7 @@ import pandas as pd
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtWidgets import (
     QFrame, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy,
-    QVBoxLayout, QWidget
+    QSpacerItem, QVBoxLayout, QWidget
 )
 
 from ..core import plots
@@ -54,13 +48,13 @@ class WorkPage(DatasetTabMixin,
         self._hypotheses: list[dict] = []
         self._loading_hypotheses = False
         self._model_result: dict | None = None
-        # Модели, отложенные в «оперативную память» для сравнения, но ещё не
-        # сохранённые в базу. Живут только до конца сессии.
+
+
         self._session_models: list[dict] = []
         self._loading_factors = False
         self._factors_loaded = False
-        # Ключ задачи, для которого загружено состояние: (датасет, задача,
-        # цель, тип задачи). Смена любого поля полностью сбрасывает этапы.
+
+
         self._factors_dataset: tuple | None = None
         self._auto_chosen: list[str] = []
         self._base_df: pd.DataFrame | None = None
@@ -79,8 +73,8 @@ class WorkPage(DatasetTabMixin,
         self._eval_threshold_value: float | None = None
         self._eval_locked = False
         self._task_type_seen: str | None = None
-        # Кнопки «← Назад» по вкладкам-этапам: откатывают действие этапа
-        # (если оно было) и возвращают на предыдущую вкладку.
+
+
         self._stage_buttons: dict[int, QPushButton] = {}
 
         load_ui("work_page", self)
@@ -109,16 +103,16 @@ class WorkPage(DatasetTabMixin,
             label.setObjectName("section")
             label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
 
-        # Карточка выбора графика и панель подготовки - как остальные карточки.
+
         for card in (self.box_chart_params,):
             card.setObjectName("card")
             card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
-        # Два блока подготовки стоят рядом и должны быть одной высоты.
+
         for card in (self.box_prep_fill, self.box_prep_clean):
             card.setObjectName("card")
             card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        # Подписи полей в одну типографику и один цвет: всё, что стоит слева
-        # от поля ввода, независимо от вкладки.
+
+
         field_prefixes = ("lbl_m_", "lbl_cv_", "lbl_tree_", "lbl_h_",
                           "lbl_f_", "lbl_eval_", "lbl_group_", "lbl_interp_")
         field_labels = {self.lbl_feature, self.lbl_chart, self.lbl_fill,
@@ -141,15 +135,16 @@ class WorkPage(DatasetTabMixin,
                      self.lbl_result_threshold, self.lbl_cv_count):
             hint.setObjectName("hint")
         self.lbl_eda_balance_target.setObjectName("pill")
-        # Input Group: рамка группы рисуется вокруг поля и его кнопки.
+
         for group in (self.grp_fill, self.grp_drop_corr, self.grp_drop_var,
-                      self.grp_drop_empty, self.grp_interp_model,
-                      self.grp_group_feature):
+                      self.grp_drop_empty, self.grp_group_feature,
+                      self.grp_eval_model,
+                      self.grp_interp_model):
             group.setObjectName("inputGroup")
-        # Очистка признаков: лейбл слева, поле с кнопкой - в средней
-        # колонке, остаток ширины забирает подсказка снизу. Лейблы не
-        # должны разъезжаться по ширине, поэтому первая колонка - по
-        # содержимому, поле - растягивается.
+
+
+
+
         self.edaCleanControls.setColumnStretch(0, 0)
         self.edaCleanControls.setColumnStretch(1, 1)
         self.edaCleanControls.setColumnMinimumWidth(0, 150)
@@ -164,19 +159,21 @@ class WorkPage(DatasetTabMixin,
         for card in (self.box_model_params, self.box_cv_params,
                      self.box_split_preview):
             card.setObjectName("card")
-            # Карточки формы держат высоту по контенту и не оставляют
-            # пустоты под собой: остаток высоты забирает график.
+
+
             card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
-        # Форма шире предпросмотра, но предпросмотру хватает места,
-        # чтобы названия классов не обрезались.
+
+
         self.modelParamsRow.setStretch(0, 3)
         self.modelParamsRow.setStretch(1, 2)
-        # Вкладка «Модель»: сверху форма и кнопки, снизу график на всю ширину.
-        # Свободную высоту забирает график, а форма держит высоту по контенту.
+
+
         self.trainLayout.setStretch(0, 0)
-        self.trainLayout.setStretch(1, 0)
-        self.trainLayout.setStretch(2, 1)
-        # Ряд кнопок обучения: три равные доли без фиксированной ширины.
+        self.trainLayout.setStretch(1, 1)
+
+
+        self.splitPreviewLayout.setStretch(1, 1)
+
         for index in range(self.modelButtons.count()):
             self.modelButtons.setStretch(index, 1)
         self.box_metrics.setObjectName("card")
@@ -185,8 +182,20 @@ class WorkPage(DatasetTabMixin,
         self.tbl_metrics.setMaximumHeight(16777215)
         self.box_compare.setObjectName("card")
         self.box_compare.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
-        # Матрица ошибок и предсказания занимают всю карточку: высоту задаёт
-        # сплиттер, а не фиксированный максимум.
+
+        self.box_eval_formula.setObjectName("card")
+        self.box_eval_formula.setSizePolicy(QSizePolicy.Expanding,
+                                            QSizePolicy.Expanding)
+        self.evalSplitter.setSizes([620, 640])
+        self.interpSplitter.setSizes([620, 640])
+
+
+
+        self._eval_left_spacer = QSpacerItem(
+            20, 20, QSizePolicy.Minimum, QSizePolicy.Expanding)
+        self.evalLeftLayout.addItem(self._eval_left_spacer)
+
+
         self.tbl_confusion.setMinimumHeight(160)
         self.tbl_confusion.setMaximumHeight(16777215)
         self.tbl_confusion.setSizePolicy(QSizePolicy.Expanding,
@@ -197,7 +206,7 @@ class WorkPage(DatasetTabMixin,
                                            QSizePolicy.Expanding)
         self.tbl_predictions.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.tbl_predictions.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        # Заголовок матрицы и выбор класса - компактно, без растягивания.
+
         for label in (self.lbl_confusion, self.lbl_confusion_class):
             label.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             label.setMinimumWidth(0)
@@ -205,16 +214,16 @@ class WorkPage(DatasetTabMixin,
         for card in (self.box_confusion, self.box_predictions):
             card.setObjectName("card")
             card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        # Матрица ошибок уже, предсказания шире: таблица предсказаний
-        # содержит больше колонок.
+
+
         self.metricsDetails.setStretch(0, 2)
         self.metricsDetails.setStretch(1, 3)
 
         self.btn_back.setObjectName("ghost")
-        # Главное действие - «Построить» (primary). Остальные действия в
-        # карточке графика тише, чтобы не спорить с ним.
+
+
         self.btn_build_all.setObjectName("secondary")
-        # «Дисбаланс классов» - вторичное действие: рамка и фон, а не текст.
+
         self.btn_eda_balance.setObjectName("secondary")
         self.btn_numeric.setObjectName("neutral")
         self.btn_categorical.setObjectName("neutral")
@@ -222,18 +231,18 @@ class WorkPage(DatasetTabMixin,
         self.btn_clean_factors.setObjectName("danger")
         self.btn_encode.setObjectName("neutral")
         self.btn_undo_encode.setObjectName("ghost")
-        # На каждой вкладке одно главное действие: «Сохранить набор»,
-        # «Обучить модель», «Проверить на тесте». Они остаются primary.
+
+
         self.btn_delete_hypothesis.setObjectName("danger")
-        # Второстепенные действия рядом с главным «Сохранить набор факторов».
+
         self.btn_add_hypothesis.setObjectName("secondary")
         self.btn_prep_undo.setObjectName("ghost")
         self.btn_save_model.setObjectName("secondary")
         self.btn_cv_mode.setObjectName("secondary")
         self.btn_eda_balance_back.setObjectName("ghost")
         self.btn_eval_back.setObjectName("ghost")
-        # Сохранение после оценки - второстепенное действие рядом с
-        # «Проверить на тесте».
+
+
         self.btn_eval_save.setObjectName("secondary")
         self.btn_cv_add.setObjectName("secondary")
         self.btn_cv_use.setObjectName("secondary")
@@ -243,12 +252,11 @@ class WorkPage(DatasetTabMixin,
 
         self.gallery = self._attach_gallery(self.galleryHost)
         self.model_gallery = self._attach_gallery(self.modelGalleryHost)
-        # До обучения на месте графика показываем подсказку, а не пустое поле.
+
         self.model_gallery.show_message(
             "График коэффициентов появится после обучения модели")
         self.cv_gallery = self._attach_gallery(self.cvGalleryHost)
-        self.eval_gallery = self._attach_gallery(self.evalGalleryHost)
-        # До фиксации порога на «Оценке» показывается уравнение модели.
+
         self._eval_formula_tooltips = {}
         formula = self.lbl_eval_formula
         formula.setTextFormat(Qt.RichText)
@@ -261,14 +269,12 @@ class WorkPage(DatasetTabMixin,
         self.evalFormulaScroll.setFrameShape(QFrame.NoFrame)
         self.evalFormulaHost.setStyleSheet("background: transparent;")
         self.evalFormulaScroll.setStyleSheet("background: transparent;")
-        self.evalStackOuter.setCurrentWidget(self.evalGalleryHost)
-        self.eval_gallery.show_message(
-            "Проверьте модель на тесте, чтобы увидеть уравнение модели.")
+        self.evalStackOuter = self.page_eval_formula
         self.interp_gallery = self._attach_gallery(self.interpGalleryHost)
-        # Изменение размера холста (в т.ч. перетаскивание сплиттера) -
-        # повод перерисовать график под новые пропорции.
+
+
         for gallery in (self.gallery, self.model_gallery, self.cv_gallery,
-                        self.eval_gallery, self.interp_gallery):
+                        self.interp_gallery):
             gallery.view.resized.connect(self._schedule_chart_refit)
 
         self.cmb_fill.addItems(FILL_STRATEGIES)
@@ -278,9 +284,9 @@ class WorkPage(DatasetTabMixin,
         self.cmb_var_threshold.setCurrentText("0.01")
         self.cmb_empty_threshold.addItems(MISSING_SHARE_THRESHOLDS)
         self.cmb_empty_threshold.setCurrentText("50")
-        # Кнопки внутри Input Group стилизуются как часть группы, поэтому
-        # отдельные роли (secondary/neutral) им не назначаем.
-        # Подготовка по умолчанию свёрнута: первый экран не перегружен.
+
+
+
         self.btn_prep_toggle.setObjectName("ghost")
         self.btn_prep_toggle.setChecked(False)
         self.edaPrepBox.setVisible(False)
@@ -296,18 +302,19 @@ class WorkPage(DatasetTabMixin,
         self.factorsSplitter.setSizes([900, 520])
         self.cvSplitter.setSizes([220, 520])
         self.interpSplitter.setSizes([640, 620])
-        # Дисбаланс: текст выводов ~30%, график ~70%.
+
         self.edaBalanceSplitter.setStretchFactor(0, 3)
         self.edaBalanceSplitter.setStretchFactor(1, 7)
         self.edaBalanceSplitter.setSizes([360, 840])
 
         self.datasetLayout.setStretch(2, 3)
         self.datasetLayout.setStretch(4, 2)
-        # Оценка: модель, карточки метрик/сравнения, порог, матрица, график.
-        # Верхние карточки держат высоту по контенту, остаток высоты
-        # блок матрицы/предсказаний и нижний сплиттер с графиком.
-        self.evalLayout.setStretch(2, 3)
-        self.evalLayout.setStretch(3, 4)
+
+
+        self.evalSplitter.setStretchFactor(0, 1)
+        self.evalSplitter.setStretchFactor(1, 1)
+        self.evalLayout.setStretch(0, 0)
+        self.evalLayout.setStretch(1, 1)
 
         for key, label, _needs_target in ANALYSIS_CHARTS:
             self.cmb_chart.addItem(label, key)
@@ -330,10 +337,10 @@ class WorkPage(DatasetTabMixin,
 
         self._prepare_interface()
 
-        # Панели «← Назад» по этапам (кроме первого: «Данные») вставляются в
-        # верхний ряд каждой вкладки. Кнопка не только переключает вкладку, но
-        # и откатывает последнее действие этапа (удаление/подготовку/кодирование,
-        # обучение модели, фиксацию порога), если оно было.
+
+
+
+
         self._build_stage_buttons()
         self.tabs.currentChanged.connect(self._on_stage_changed)
 
@@ -364,8 +371,8 @@ class WorkPage(DatasetTabMixin,
         self.btn_add_hypothesis.clicked.connect(self.add_hypothesis)
         self.btn_delete_hypothesis.clicked.connect(self.delete_hypothesis)
         self.btn_train.clicked.connect(self.train_model)
-        # На вкладке «Модель» - отложить в память для сравнения; окончательное
-        # сохранение в базу - кнопкой на вкладке «Оценка».
+
+
         self.btn_save_model.clicked.connect(self.remember_model)
         self.btn_cv_mode.clicked.connect(self.open_cv_mode)
         self.btn_cv_exit.clicked.connect(self.close_cv_mode)
@@ -389,12 +396,22 @@ class WorkPage(DatasetTabMixin,
         self.btn_eval_save.clicked.connect(self.save_model)
         self.btn_eval_back.clicked.connect(self._back_to_pick)
         self.chk_eda_balanced.toggled.connect(self._on_eda_balanced_toggled)
+        self.chk_eda_balanced.toggled.connect(self._sync_cv_balanced_check)
         self._sync_balanced_hint()
+
+        for widget in (self.cmb_cv_split_mode, self.cmb_cv_strategy):
+            widget.currentTextChanged.connect(
+                lambda _t: self._sync_candidates_hint())
+        for widget in (self.spn_cv_folds,):
+            widget.valueChanged.connect(
+                lambda _v: self._sync_candidates_hint())
+        self.chk_cv_balanced.toggled.connect(
+            lambda _c: self._sync_candidates_hint())
         self.tbl_hypotheses.itemSelectionChanged.connect(self._on_hypothesis_selected)
         self.cmb_f_encoder.currentTextChanged.connect(self._sync_encoder_labels)
-        # Предпросмотр классов по выборкам пересчитывается без обучения.
-        # Границы долей зависят от размера датасета: при смене train/val они
-        # пересчитываются, а _apply_split_limits сам обновляет предпросмотр.
+
+
+
         for spin in (self.spn_train, self.spn_val,
                      self.spn_cv_train, self.spn_cv_val):
             spin.valueChanged.connect(self._apply_split_limits)
@@ -403,25 +420,19 @@ class WorkPage(DatasetTabMixin,
         self.tbl_split_coverage.setSizePolicy(QSizePolicy.Expanding,
                                               QSizePolicy.Preferred)
         self.tbl_split_coverage.setMinimumWidth(240)
-        # Классов около десяти: показываем их без обрезки по ширине,
-        # а по высоте ограничиваем - лишнее уходит в прокрутку и не
-        # раздувает карточку предпросмотра.
+
+
+
         self.tbl_split_coverage.setMinimumHeight(120)
         self.tbl_split_coverage.setMaximumHeight(240)
         self.tbl_split_coverage.verticalHeader().setDefaultSectionSize(26)
         self.lbl_split_warning.setStyleSheet("color: #b45309;")
         self.lbl_split_warning.setSizePolicy(QSizePolicy.Preferred,
                                              QSizePolicy.Fixed)
-        # Таблица покрытия по классам не должна занимать карточку целиком.
+
         self.box_split_preview.setMinimumWidth(300)
 
     def _build_stage_buttons(self) -> None:
-        """Добавляет кнопку «← Назад» в начало каждой вкладки, кроме первой.
-
-        Один клик = отменить последнее действие этапа (если оно было) и
-        вернуться на предыдущую вкладку. Кнопка «Вперёд» не нужна: вкладки
-        и так доступны, а лишняя кнопка занимала место.
-        """
         tabs = self.tabs
         for index in range(1, tabs.count()):
             page = tabs.widget(index)
@@ -436,17 +447,31 @@ class WorkPage(DatasetTabMixin,
             back.setMinimumHeight(32)
             back.clicked.connect(self.go_stage_back)
             row.addWidget(back)
+
+
+            inline_rows = {
+                self.tab_eval: self.evalModelRow,
+                self.tab_interp: self.interpModelRow,
+            }
+            inline = inline_rows.get(page)
+            if inline is not None and layout.count() > 0:
+                first = layout.takeAt(0)
+                if first.layout() is inline:
+                    row.addLayout(first.layout())
+                    group = (self.grp_eval_model if page is self.tab_eval
+                             else self.grp_interp_model)
+                    group.setMaximumWidth(560)
+                else:
+                    layout.insertItem(0, first)
             row.addStretch(1)
             layout.insertLayout(0, row)
             self._stage_buttons[index] = back
         self._on_stage_changed(tabs.currentIndex())
 
     def _on_stage_changed(self, index: int) -> None:
-        """Подсказка «← Назад» зависит от того, что сейчас можно откатить."""
         self._refresh_stage_hints()
 
     def _refresh_stage_hints(self) -> None:
-        """Обновляет подсказку «← Назад» на текущей вкладке."""
         index = self.tabs.currentIndex()
         back = getattr(self, "_stage_buttons", {}).get(index)
         if back is None:
@@ -459,7 +484,6 @@ class WorkPage(DatasetTabMixin,
             if action else "Вернуться на предыдущий этап")
 
     def _stage_rollback_label(self, page) -> str:
-        """Краткое описание отменяемого действия этапа для подсказки."""
         if page is self.tab_eda:
             return ("подготовку данных"
                     if self._last_action_on("eda", ("prep",)) else "")
@@ -484,7 +508,6 @@ class WorkPage(DatasetTabMixin,
         return ""
 
     def go_stage_back(self) -> None:
-        """Возврат на предыдущий этап с откатом последнего действия этапа."""
         index = self.tabs.currentIndex()
         if index <= 0:
             return
@@ -492,7 +515,6 @@ class WorkPage(DatasetTabMixin,
         self.tabs.setCurrentIndex(index - 1)
 
     def _reset_model_result(self) -> None:
-        """Убирает обученную, но не отложенную в память модель."""
         self._model_result = None
         self._coef_result = None
         self._eval_threshold_value = None
@@ -507,16 +529,6 @@ class WorkPage(DatasetTabMixin,
         self._refresh_models()
 
     def _rollback_stage(self, index: int) -> None:
-        """Откатывает последнее действие этапа ``index`` перед возвратом.
-
-        - с «ИАД»: отменяет последнее действие подготовки (пропуски/удаление
-          столбцов), если оно было;
-        - с «Факторов»: отменяет кодирование; если его не было - отменяет
-          последнее удаление/подготовку, сделанную на этом этапе;
-        - с «Модели»: закрывает подбор CV и убирает только что обученную,
-          но не отложенную в память модель;
-        - с «Оценки»: снимает фиксацию порога - снова доступен подбор.
-        """
         page = self.tabs.widget(index)
         if page is self.tab_eda:
             if self._last_action_on("eda", ("prep",)) is not None:
@@ -535,7 +547,6 @@ class WorkPage(DatasetTabMixin,
                 self._back_to_pick()
 
     def _toggle_prep_panel(self, expanded: bool) -> None:
-        """Панель подготовки показывается только по запросу."""
         self.edaPrepBox.setVisible(bool(expanded))
         self.btn_prep_toggle.setText(
             "Скрыть подготовку" if expanded else "Подготовка данных")
@@ -567,7 +578,6 @@ class WorkPage(DatasetTabMixin,
             _balance_columns(self.tbl_candidates)
 
     def _schedule_chart_refit(self, *_args) -> None:
-        """Перерисовать графики под новый размер контейнера (с задержкой)."""
         timer = getattr(self, "_refit_timer", None)
         if timer is None:
             timer = QTimer(self)
@@ -578,12 +588,6 @@ class WorkPage(DatasetTabMixin,
         timer.start()
 
     def _refit_charts(self) -> None:
-        """Пересобирает PNG одиночных графиков под текущий размер холста.
-
-        Сравнение с последним отрисованным размером защищает от зацикливания:
-        после перерисовки картинка совпадает с контейнером и новых сигналов
-        resize не возникает.
-        """
         sizes = getattr(self, "_chart_sizes", None)
         if sizes is None:
             sizes = {}
@@ -610,9 +614,7 @@ class WorkPage(DatasetTabMixin,
         if getattr(self, "_cv_results", None) \
                 and stale(self.cv_gallery, "cv"):
             self._fill_candidates_chart()
-        # График метрик больше не строится: в области «Оценки» формула/заглушка.
-        if self.eval_gallery.isVisible() and stale(self.eval_gallery, "eval"):
-            self._build_eval_charts()
+
         target = getattr(self, "_balance_target", None)
         df = self.state.df
         if target and df is not None and target in df.columns \
@@ -626,7 +628,7 @@ class WorkPage(DatasetTabMixin,
 
     def _prepare_interface(self) -> None:
         self.cmb_eval_metric.addItems(CLASS_BINARY_METRICS)
-        # «Авто» отбор факторов скрыт: код оставлен, но вызвать нельзя.
+
         self.chk_auto_factors.setVisible(False)
         self.cmb_class_metric.addItems(PER_CLASS_METRICS)
         self.cmb_class_metric.setCurrentText("F1")
@@ -637,6 +639,7 @@ class WorkPage(DatasetTabMixin,
         self.cmb_cv_encoder.addItems(ENCODERS)
         self.cmb_cv_strategy.addItems(CV_STRATEGIES)
         self.cmb_split_mode.addItems(SPLIT_MODES)
+        self.cmb_cv_split_mode.addItems(SPLIT_MODES)
         self._sync_encoder_labels()
 
         self._tree_widgets = [
@@ -657,6 +660,12 @@ class WorkPage(DatasetTabMixin,
             lambda text: self._sync_tree_controls(text, self._cv_tree_widgets))
         self.cmb_cv_strategy.currentTextChanged.connect(
             self._sync_cv_strategy)
+        self.cmb_cv_split_mode.currentTextChanged.connect(
+            lambda _t: self._sync_candidates_hint())
+        self.chk_cv_balanced.toggled.connect(
+            lambda _c: self._sync_candidates_hint())
+        self.spn_cv_folds.valueChanged.connect(
+            lambda _v: self._sync_candidates_hint())
         self._sync_cv_strategy(self.cmb_cv_strategy.currentText())
         self._sync_task_algo()
         self._sync_task_visibility()

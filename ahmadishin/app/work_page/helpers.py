@@ -1,4 +1,3 @@
-"""Мелкие помощники для таблиц и колонок."""
 from __future__ import annotations
 
 import pandas as pd
@@ -54,7 +53,6 @@ def _fit_columns(table: QTableWidget) -> None:
 
 
 def _balance_columns(table: QTableWidget) -> None:
-    """Ширины по содержимому, остаток делится пропорционально: без пустот и растянутой колонки."""
     header = table.horizontalHeader()
     header.setSectionResizeMode(QHeaderView.Interactive)
     metrics = header.fontMetrics()

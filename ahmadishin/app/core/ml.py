@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from html import escape
 
@@ -28,10 +28,10 @@ CLASS_RATE_METRICS = ("Accuracy", "Precision", "Recall", "F1",
                       "F1 (macro)", "F1 (weighted)")
 CLASS_COUNT_METRICS = ("TP", "FP", "TN", "FN")
 CLASS_METRICS = CLASS_RATE_METRICS + CLASS_COUNT_METRICS
-# Набор для бинарной задачи: macro/weighted совпадают по смыслу с обычными.
+
 CLASS_BINARY_METRICS = ("Accuracy", "Precision", "Recall", "F1",
                         "TP", "FP", "TN", "FN")
-# Набор для многокласса: precision/recall/f1 в двух усреднениях.
+
 CLASS_MULTI_METRICS = ("Accuracy", "Precision (macro)", "Precision (weighted)",
                        "Recall (macro)", "Recall (weighted)",
                        "F1 (macro)", "F1 (weighted)",
@@ -41,7 +41,6 @@ LEAK_KEYWORDS = ("value_price_usd", "sale_price_usd", "child_min_price",
 
 
 def coerce_numeric(series: pd.Series, threshold: float = 0.9) -> pd.Series:
-    """Текстовый столбец, почти целиком состоящий из чисел, приводим к числу."""
     if pd.api.types.is_numeric_dtype(series):
         return series
     converted = pd.to_numeric(series, errors="coerce")
@@ -50,11 +49,6 @@ def coerce_numeric(series: pd.Series, threshold: float = 0.9) -> pd.Series:
 
 
 def as_text(series: pd.Series, na: str = "пропуск") -> pd.Series:
-    """Строковое представление без пропусков.
-
-    В pandas 3.0 `.astype(str)` оставляет NaN как float, из-за чего
-    `sorted(series.unique())` падает на смеси float и str.
-    """
     return series.fillna(na).astype(str)
 
 
@@ -82,7 +76,6 @@ def describe(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def correlations(df: pd.DataFrame, target: str, factors: list[str]) -> pd.DataFrame:
-    """Корреляция Пирсона факторов с целевой переменной."""
     rows = []
     y = pd.to_numeric(df[target], errors="coerce")
     for col in factors:
@@ -107,7 +100,6 @@ def detect_kind(series: pd.Series) -> str:
 
 
 def split_columns(df: pd.DataFrame) -> tuple[list[str], list[str]]:
-    """Делит столбцы на числовые и категориальные (без цели и утечек)."""
     numeric: list[str] = []
     categorical: list[str] = []
     for col in df.columns:
@@ -122,11 +114,6 @@ def split_columns(df: pd.DataFrame) -> tuple[list[str], list[str]]:
 
 
 def target_columns(df: pd.DataFrame, task: str) -> list[str]:
-    """Кандидаты в цель по типу задачи.
-
-    Регрессия - числовые столбцы. Классификация - категориальные, а также
-    числовые с малым числом уникальных значений (бинарные 0/1 и подобные).
-    """
     numeric, categorical = split_columns(df)
     if task == "Регрессия":
         return numeric
@@ -136,7 +123,6 @@ def target_columns(df: pd.DataFrame, task: str) -> list[str]:
 
 
 def task_kind(df: pd.DataFrame, target: str) -> str:
-    """Тип задачи по цели: классификация, если категориальная или мало значений."""
     if target not in df.columns:
         return "Регрессия"
     if detect_kind(df[target]) != "Числовой":
@@ -164,7 +150,6 @@ def validate_pair(df: pd.DataFrame, factor: str, criterion: str) -> None:
 
 
 def check_factor(df: pd.DataFrame, factor: str, target: str, criterion: str) -> dict:
-    """Проверка связи фактора с целью выбранным критерием."""
     y = pd.to_numeric(df[target], errors="coerce")
     validate_pair(df, factor, criterion)
 
@@ -212,7 +197,6 @@ CLASSIFICATION_ALGOS = ("Логистическая регрессия", "Дер
 
 
 def tree_kwargs(params: dict | None) -> dict:
-    """Параметры остановки дерева; 0 означает «без ограничения»."""
     if not params:
         return {}
     depth = int(params.get("max_depth", 0) or 0)
@@ -227,12 +211,6 @@ def tree_kwargs(params: dict | None) -> dict:
 
 def association_strength(series: pd.Series, y: pd.Series,
                          max_groups: int = 20) -> tuple[float | None, float | None]:
-    """Корреляционное отношение η и ω² для категориального фактора.
-
-    Связь считается на той же группировке, что и кодирование: редкие
-    категории сводятся в «прочее». Так столбцы-идентификаторы с тысячами
-    уникальных значений не получают фиктивно высокий η.
-    """
     text = as_text(series)
     if text.nunique() > max_groups:
         top = text.value_counts().head(max_groups).index
@@ -260,14 +238,13 @@ def association_strength(series: pd.Series, y: pd.Series,
 
 def factor_profile(df: pd.DataFrame, target: str, columns: list[str],
                    corr_threshold: float = 0.9) -> pd.DataFrame:
-    """Характеристики факторов: тип, уникальные, связь с целью и дубли."""
     raw_target = df[target] if target in df.columns else None
     categorical_target = (raw_target is not None
                           and not pd.api.types.is_numeric_dtype(
                               coerce_numeric(raw_target)))
     y = (pd.to_numeric(raw_target, errors="coerce")
          if raw_target is not None and not categorical_target else None)
-    # Для категориальной цели связь считаем через η/ω², а не корреляцию.
+
     y_codes = None
     if categorical_target:
         codes = pd.factorize(raw_target)[0]
@@ -295,7 +272,7 @@ def factor_profile(df: pd.DataFrame, target: str, columns: list[str],
                 eta, omega2 = association_strength(series, y)
         elif y_codes is not None:
             if is_numeric:
-                # Группировка - класс цели, значение - числовой фактор.
+
                 eta, omega2 = association_strength(as_text(raw_target), coerced)
             else:
                 eta, omega2 = association_strength(series, y_codes)
@@ -355,12 +332,6 @@ def factor_profile(df: pd.DataFrame, target: str, columns: list[str],
 
 
 def numeric_candidate(series: pd.Series, threshold: float = 0.9) -> pd.Series | None:
-    """Числовой ряд, если большая часть значений приводится к числу.
-
-    Текст «1 234,5» тоже распознаётся: убираем пробелы, запятую меняем
-    на точку. Если числом является меньше `threshold` непустых значений
-    (например, колонка с «Unknown»), возвращаем None - это категория.
-    """
     filled = int(series.notna().sum())
     if not filled:
         return None
@@ -379,12 +350,6 @@ def numeric_candidate(series: pd.Series, threshold: float = 0.9) -> pd.Series | 
 
 
 def variability(series: pd.Series) -> float | None:
-    """Изменчивость признака на шкале 0…1 (None - значений нет).
-
-    Числовые: 4·var/(max−min)² - доля разброса относительно диапазона.
-    Категориальные: нормированная примесь Джини (1−Σpᵢ²)·k/(k−1).
-    Для двух категорий обе формулы совпадают, поэтому порог общий.
-    """
     values = series.dropna()
     if values.empty:
         return None
@@ -420,7 +385,6 @@ MISSING_SHARE_THRESHOLDS = ("20", "30", "40", "50", "60", "70", "80", "90")
 
 def low_variability(df: pd.DataFrame, threshold: float = 0.0,
                     skip: list[str] | None = None) -> list[tuple[str, float | None]]:
-    """Столбцы с изменчивостью ниже порога (по возрастанию значения)."""
     skipped = {str(c) for c in (skip or [])}
     found = []
     for col in df.columns:
@@ -437,10 +401,6 @@ def low_variability(df: pd.DataFrame, threshold: float = 0.0,
 def drop_low_variability(df: pd.DataFrame, threshold: float = 0.0,
                          skip: list[str] | None = None
                          ) -> tuple[pd.DataFrame, list[str]]:
-    """Удаляет столбцы с изменчивостью ниже порога.
-
-    При пороге 0 остаются только постоянные и полностью пустые столбцы.
-    """
     dropped = [name for name, _score in low_variability(df, threshold, skip)]
     return df.drop(columns=dropped, errors="ignore"), dropped
 
@@ -448,10 +408,6 @@ def drop_low_variability(df: pd.DataFrame, threshold: float = 0.0,
 def empty_columns(df: pd.DataFrame, threshold: float = 50.0,
                   columns: list[str] | None = None,
                   skip: list[str] | None = None) -> list[tuple[str, float]]:
-    """Столбцы, доля пропусков которых не ниже порога (в %).
-
-    Возвращает пары (имя, доля пропусков в %), по убыванию доли.
-    """
     skipped = {str(c) for c in (skip or [])}
     used = [c for c in (columns if columns is not None else df.columns)
             if c in df.columns and str(c) not in skipped]
@@ -467,7 +423,6 @@ def drop_empty_columns(df: pd.DataFrame, threshold: float = 50.0,
                        columns: list[str] | None = None,
                        skip: list[str] | None = None
                        ) -> tuple[pd.DataFrame, list[tuple[str, float]]]:
-    """Удаляет столбцы, в которых пропусков не меньше порога (в %)."""
     dropped = empty_columns(df, threshold, columns, skip)
     return df.drop(columns=[name for name, _share in dropped],
                    errors="ignore"), dropped
@@ -476,7 +431,6 @@ def drop_empty_columns(df: pd.DataFrame, threshold: float = 50.0,
 
 def high_corr_pairs(df: pd.DataFrame, threshold: float = 0.9,
                     columns: list[str] | None = None) -> pd.DataFrame:
-    """Пары числовых столбцов с |r| не ниже порога."""
     fields = ["Признак A", "Признак B", "r"]
     numeric = {}
     for col in (columns or df.columns):
@@ -504,11 +458,6 @@ def high_corr_pairs(df: pd.DataFrame, threshold: float = 0.9,
 
 def duplicate_losers(df: pd.DataFrame, threshold: float = 0.9,
                      target: str = "") -> dict[str, str]:
-    """Какие столбцы будут удалены при «Убрать дубли» и на что они похожи.
-
-    Логика та же, что в drop_high_corr: из пары остаётся столбец сильнее
-    связанный с целью (или сама цель).
-    """
     pairs = high_corr_pairs(df, threshold)
     if target in df.columns:
         y = pd.to_numeric(df[target], errors="coerce")
@@ -548,7 +497,6 @@ def duplicate_losers(df: pd.DataFrame, threshold: float = 0.9,
 def quality_report(df: pd.DataFrame, threshold: float = 0.9,
                    target: str = "",
                    var_threshold: float = 0.0) -> pd.DataFrame:
-    """Сводка проблем по каждому столбцу: пропуски, изменчивость, дубли."""
     pairs = high_corr_pairs(df, threshold)
     partner: dict[str, str] = {}
     pair_r: dict[str, float] = {}
@@ -606,7 +554,6 @@ def quality_report(df: pd.DataFrame, threshold: float = 0.9,
 def fill_missing(df: pd.DataFrame, how: str,
                  columns: list[str] | None = None,
                  skip: list[str] | None = None) -> tuple[pd.DataFrame, list[str]]:
-    """Заполняет пропуски выбранной стратегией. Возвращает данные и журнал."""
     out = df.copy()
     skip_set = {str(c) for c in (skip or [])}
     used = [c for c in (columns or out.columns)
@@ -682,10 +629,6 @@ def fill_missing(df: pd.DataFrame, how: str,
 
 def drop_high_corr(df: pd.DataFrame, threshold: float = 0.9,
                    target: str = "") -> tuple[pd.DataFrame, list[str]]:
-    """Удаляет по одному столбцу из каждой сильно коррелирующей пары.
-
-    При заданной цели оставляем тот столбец, который сильнее связан с ней.
-    """
     losers = duplicate_losers(df, threshold, target)
     dropped = list(losers)
     return df.drop(columns=dropped, errors="ignore"), dropped
@@ -693,11 +636,6 @@ def drop_high_corr(df: pd.DataFrame, threshold: float = 0.9,
 
 def auto_factors(df: pd.DataFrame, target: str, factors: list[str],
                  corr_threshold: float = 0.9) -> list[str]:
-    """Автоподбор факторов, связанных с целью.
-
-    Числовые проверяются по |r| Пирсона, категориальные - по ω²
-    (с поправкой на число категорий, чтобы отсечь ID-подобные столбцы).
-    """
     profile = factor_profile(df, target, factors, corr_threshold)
     kept = []
     for _, row in profile.iterrows():
@@ -715,14 +653,6 @@ def auto_factors(df: pd.DataFrame, target: str, factors: list[str],
 
 def factor_importance(coefs: pd.DataFrame, columns: list[str],
                       signed: bool = True) -> pd.DataFrame:
-    """Суммарный вклад коэффициентов или важности по исходным факторам.
-
-    После One-Hot и Target один фактор даёт десятки колонок
-    (brand_name_Shiseido, brand_name_X, ...). Если считать вклад по ним,
-    сильный категориальный фактор теряется среди dummy-столбцов. Поэтому
-    каждая колонка относится к самому длинному имени из columns, за
-    которым следует «_», и вклады суммируются.
-    """
     fields = ["Фактор", "Вклад, %", "Коэффициент", "Направление"]
     if coefs is None or len(coefs) == 0:
         return pd.DataFrame(columns=fields)
@@ -775,7 +705,6 @@ TARGET_SMOOTHING = 10.0
 
 def encode_factors(df: pd.DataFrame, factors: list[str], encoder: str,
                    target: str = "") -> tuple[pd.DataFrame, dict[str, list[str]]]:
-    """Кодирует факторы и возвращает данные вместе с группами новых столбцов."""
     categorical = [c for c in factors if detect_kind(df[c]) != "Числовой"]
     y = pd.to_numeric(df[target], errors="coerce") if target in df.columns else None
     if encoder == "Target" and y is None:
@@ -794,7 +723,6 @@ def encode_factors(df: pd.DataFrame, factors: list[str], encoder: str,
 
 
 def _category_means(series: pd.Series, y: pd.Series) -> pd.Series:
-    """Среднее цели по категории со сглаживанием к общему среднему."""
     values = np.asarray(y, dtype=float)
     frame = pd.DataFrame({"g": as_text(series, na="пропуск"), "y": values})
     stats = frame.groupby("g")["y"].agg(["sum", "count"])
@@ -805,7 +733,6 @@ def _category_means(series: pd.Series, y: pd.Series) -> pd.Series:
 
 
 def _binary_columns(codes: np.ndarray, width: int) -> dict[str, np.ndarray]:
-    """Раскладывает номер категории в битовые колонки."""
     out = {}
     for bit in range(width):
         out[bit] = ((codes.astype(int) >> bit) & 1).astype(float)
@@ -822,11 +749,6 @@ def _encode(df: pd.DataFrame, factors: list[str], categorical: list[str],
             ) -> tuple[pd.DataFrame, dict[str, pd.Series], float,
                        dict[str, list[str]], dict[str, list[str]],
                        dict[str, str]]:
-    """Кодирует факторы; при Target-кодировании средние берутся из обучающей части.
-
-    Возвращает также состояние кодирования (means/fallback/categories/tops/
-    encoders), чтобы повторить преобразование на новых данных.
-    """
     parts = {}
     fitted: dict[str, pd.Series] = {}
     fitted_categories: dict[str, list[str]] = {}
@@ -880,9 +802,9 @@ def _encode(df: pd.DataFrame, factors: list[str], categorical: list[str],
             if top is None:
                 top = list(series.value_counts().head(MAX_CATEGORIES).index)
                 fitted_tops[col] = top
-            # Набор категорий фиксируем по train: иначе на одной строке
-            # get_dummies построит колонки только для её значений и все
-            # остальные dummy-столбцы получат нули.
+
+
+
             order = [str(v) for v in top]
             grouped = series.where(series.isin(top), other="прочее")
             categorical_values = pd.Categorical(
@@ -901,7 +823,6 @@ def _fit_pipeline(frames: dict[str, pd.DataFrame], y_train: pd.Series,
                   scaler_name: str, algo: str,
                   tree_params: dict | None = None,
                   balanced: bool = False):
-    """Кодирует все части по статистикам train, масштабирует и обучает модель."""
     (X_train_enc, means, fallback, cats, tops,
      encoders) = _encode(frames["train"], factors, categorical, encoder, y_train)
     encoded = {}
@@ -931,15 +852,15 @@ def _fit_pipeline(frames: dict[str, pd.DataFrame], y_train: pd.Series,
     algo_cls = ALGORITHMS.get(algo, LinearRegression)
     kwargs = (tree_kwargs(tree_params)
               if algo in ("Дерево решений", "Дерево классификации") else {})
-    # Взвешивание классов: редким классам больший вес. Работает только для
-    # классификаторов, которые поддерживают class_weight (логистика и дерево).
+
+
     if balanced and algo in CLASSIFICATION_ALGOS:
         kwargs["class_weight"] = "balanced"
     model = algo_cls(**kwargs)
     model.fit(matrices["train"], y_train.to_numpy(dtype=float))
 
-    # Всё, что нужно повторить предсказание на новых данных, кроме самой модели:
-    # порядок факторов, состояние кодирования, список колонок и скейлер.
+
+
     artifact = {
         "model": model,
         "scaler": scaler,
@@ -971,13 +892,11 @@ CLASS_SUMMARY_METRICS = ("Accuracy", "Precision", "Recall", "F1")
 
 
 def class_mode(values) -> str:
-    """Бинарная или многоклассовая классификация по числу классов."""
     series = pd.Series(values).dropna().astype(str)
     return "Бинарная" if series.nunique() <= 2 else "Многоклассовая"
 
 
 def class_balance(values) -> dict:
-    """Проверка дисбаланса классов: частоты, доли, отношение, флаг."""
     series = pd.Series(values).dropna().astype(str)
     counts = series.value_counts()
     total = int(counts.sum()) or 1
@@ -999,16 +918,6 @@ def class_balance(values) -> dict:
 def _class_metrics(y_true: np.ndarray, y_pred: np.ndarray,
                    labels: list | None = None,
                    binary: bool = True) -> dict[str, float]:
-    """Метрики классификации: Accuracy, Precision, Recall, F1, TP/FP/TN/FN.
-
-    Для бинарной задачи Precision/Recall/F1 считаются по положительному
-    классу (второму в отсортированном списке). Для многоклассовой добавляются
-    два усреднения: macro (среднее по классам, все классы равноправны) и
-    weighted (среднее с весом числа объектов класса).
-    TP/FP/TN/FN для многоклассовой задачи - micro-суммы по всем классам.
-    Предсказания -1 (объект ниже порога уверенности) исключаются: метрики
-    считаются по объектам, для которых модель дала прогноз.
-    """
     yt = np.asarray(y_true)
     yp = np.asarray(y_pred)
     total = len(yt)
@@ -1036,7 +945,7 @@ def _class_metrics(y_true: np.ndarray, y_pred: np.ndarray,
             "Recall (macro)": float(recall),
             "Precision (weighted)": float(precision),
             "Recall (weighted)": float(recall),
-            # В бинаре macro/weighted и обычные F1 совпадают по определению.
+
             "F1 (macro)": float(f1),
             "F1 (weighted)": float(f1),
         }
@@ -1072,7 +981,7 @@ def _class_metrics(y_true: np.ndarray, y_pred: np.ndarray,
         tp = int(np.trace(matrix))
         fp = int(n_samples - tp)
         fn = int(n_samples - tp)
-        # Micro по K бинарным one-vs-rest: TN = NK - TP - FP - FN.
+
         tn = int(classes * n_samples - tp - fp - fn)
 
     out.update({
@@ -1088,12 +997,6 @@ def _class_metrics(y_true: np.ndarray, y_pred: np.ndarray,
 
 def class_predictions(proba: np.ndarray, threshold: float = 0.5,
                       binary: bool = True) -> np.ndarray:
-    """Классы по вероятностям.
-
-    Бинарная задача - порог по вероятности положительного класса.
-    Многоклассовая - argmax; объекты с максимальной вероятностью ниже порога
-    получают -1 («отказ от прогноза»), т.е. порог задаёт требуемую уверенность.
-    """
     values = np.asarray(proba, dtype=float)
     if binary and values.ndim == 2 and values.shape[1] >= 2:
         return (values[:, 1] >= float(threshold)).astype(int)
@@ -1106,14 +1009,6 @@ def class_predictions(proba: np.ndarray, threshold: float = 0.5,
 
 def ovr_confusion(predictions: list[dict], classes: list[str],
                   label_index: int) -> list[list[int]] | None:
-    """Матрица ошибок 2x2 для одного класса: «класс / прочее».
-
-    «Ниже порога уверенности» - это отсутствие прогноза, а не отдельный
-    класс: объект не выбрасывается. Если факт совпадает с целевым классом,
-    он попадает в FN, иначе в TN. Поэтому сумма четырёх ячеек равна числу
-    объектов, а строка класса - числу фактических объектов класса.
-    Порядок строк/колонок: [класс, прочее].
-    """
     labels = [str(c) for c in (classes or [])]
     if not labels or not 0 <= label_index < len(labels):
         return None
@@ -1133,13 +1028,6 @@ def ovr_confusion(predictions: list[dict], classes: list[str],
 
 def class_ovr_metrics(predictions: list[dict], classes: list[str],
                       label_index: int) -> dict[str, float]:
-    """Метрики 2x2 «класс / прочее» по выбранному классу.
-
-    Считаются по всем объектам: отсутствие прогноза («ниже порога») - это
-    не отдельный класс, а «класс не предсказан» (FN для фактов класса,
-    TN для остальных). Поэтому TP+FN = числу фактов класса, а TP+TN+FP+FN =
-    числу объектов.
-    """
     labels = [str(c) for c in (classes or [])]
     matrix = ovr_confusion(predictions, labels, label_index)
     if not matrix:
@@ -1169,12 +1057,6 @@ def class_ovr_metrics(predictions: list[dict], classes: list[str],
 
 def build_thresholds(proba: np.ndarray, limit: int = THRESHOLD_MAX_POINTS,
                      binary: bool = True) -> list[float]:
-    """До `limit` порогов из вероятностей, предложенных объектам.
-
-    Бинарная задача - вероятности положительного класса. Многоклассовая -
-    максимальная вероятность объекта (порог уверенности). Значения прореживаются
-    по квантилям распределения, плюс всегда добавляется 0.5.
-    """
     if proba is None or len(proba) == 0:
         return [0.5]
     values = np.asarray(proba, dtype=float)
@@ -1189,15 +1071,15 @@ def build_thresholds(proba: np.ndarray, limit: int = THRESHOLD_MAX_POINTS,
     if len(values) == 0:
         return [0.5]
     unique = np.unique(np.round(values, 4))
-    # Берём репрезентативные вероятности по квантилям, а не первые попавшиеся.
-    target = max(1, int(limit) - 1)  # одно место оставляем под 0.5
+
+    target = max(1, int(limit) - 1)
     if len(unique) > target or multi:
-        # Для многокласса не берём крайние значения: порог, равный максимуму
-        # вероятности, отбрасывал бы все объекты («отказ от прогноза»).
+
+
         span = (0.05, 0.95) if multi else (0.0, 1.0)
         quantiles = np.linspace(*span, min(target, len(unique)))
         picks = np.quantile(unique, quantiles)
-        # Привязываем к ближайшей реальной вероятности, убираем дубли.
+
         unique = np.unique(np.array([unique[np.abs(unique - p).argmin()]
                                      for p in picks]))
     thresholds = {0.5, *(round(float(v), 4) for v in unique)}
@@ -1205,7 +1087,6 @@ def build_thresholds(proba: np.ndarray, limit: int = THRESHOLD_MAX_POINTS,
 
 
 def _display_names(artifact: dict, keep: list[str]) -> dict[str, str]:
-    """Имя колонки для формулы: исходный фактор или «фактор[значение]»."""
     factors = [str(f) for f in (artifact.get("factors") or [])]
     known = set(factors)
     ordered = sorted(factors, key=len, reverse=True)
@@ -1224,13 +1105,6 @@ def _display_names(artifact: dict, keep: list[str]) -> dict[str, str]:
 
 
 def predict_with_artifact(artifact: dict, values: dict, threshold: float | None = None) -> dict:
-    """Предсказание по сохранённому артефакту (модель + состояние кодирования).
-
-    values - словарь «фактор -> введённое значение» (строка или число).
-    Возвращает {"value": ..., "proba": [...], "probability": ...}:
-    для регрессии - число, для классификации - метка класса (или
-    «ниже порога» для многокласса, если уверенность ниже порога).
-    """
     factors = list(artifact.get("factors") or [])
     if not factors:
         raise ValueError("В артефакте модели не сохранён список факторов.")
@@ -1297,7 +1171,6 @@ def predict_with_artifact(artifact: dict, values: dict, threshold: float | None 
 
 
 def _scaler_affine(scaler, n: int) -> tuple[np.ndarray, np.ndarray]:
-    """Преобразование скейлера в вид x * a + b по каждому признаку."""
     if scaler is None:
         return np.ones(n), np.zeros(n)
     if hasattr(scaler, "mean_") and hasattr(scaler, "scale_"):
@@ -1315,10 +1188,6 @@ def _scaler_affine(scaler, n: int) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _column_sources(artifact: dict, keep: list[str]) -> dict[str, str]:
-    """К какому исходному фактору относится колонка после кодирования.
-
-    Числовая колонка совпадает с фактором; One-Hot/битовая - «фактор_...».
-    """
     factors = [str(f) for f in (artifact.get("factors") or [])]
     known = set(factors)
     ordered = sorted(factors, key=len, reverse=True)
@@ -1333,18 +1202,6 @@ def _column_sources(artifact: dict, keep: list[str]) -> dict[str, str]:
 
 
 def linear_formula(artifact: dict) -> dict:
-    """Линейная формула модели, сгруппированная по исходным факторам.
-
-    Коэффициенты модели относятся к закодированным и масштабированным
-    признакам. Здесь они пересчитываются обратно в масштаб исходных факторов,
-    а One-Hot/битовые колонки сворачиваются в один пункт на исходный фактор -
-    так видно, какой из вводимых пользователем факторов влияет сильнее.
-
-    Для категориального фактора дополнительно считается вклад каждой
-    категории (``categories``) - он нужен для подсказки в формуле. Сила
-    фактора - разброс вкладов по категориям (для числового - |вес|),
-    поэтому факторы отсортированы по реальному влиянию, а не по одному весу.
-    """
     model = artifact.get("model")
     task = artifact.get("task", "Регрессия")
     target = str(artifact.get("target", "") or "")
@@ -1376,9 +1233,9 @@ def linear_formula(artifact: dict) -> dict:
     sources = _column_sources(artifact, keep)
     categorical = set(artifact.get("categorical") or [])
     encoders = artifact.get("encoders") or {}
-    # Значения внутренних кодов категорий (Ordinal/Бинарное) и сглаженные
-    # средние (Target) нужны, чтобы перевести вес закодированной колонки
-    # обратно в вклад выбранной пользователем категории.
+
+
+
     categories = artifact.get("categories") or {}
     tops = artifact.get("tops") or {}
     means = {str(k): dict(v) for k, v in (artifact.get("means") or {}).items()}
@@ -1415,8 +1272,8 @@ def linear_formula(artifact: dict) -> dict:
             groups.append(group)
         for group in groups:
             if group["kind"] == "categorical":
-                # Разброс вкладов показывает, насколько фактор различает
-                # категории; это честнее одиночного максимального веса.
+
+
                 group["spread"] = group["max_w"] - group["min_w"]
                 group["strength"] = group["spread"]
             else:
@@ -1452,7 +1309,6 @@ def _fmt_weight(weight: float) -> str:
 
 
 def _categorical_suffix(display: str, source: str) -> str:
-    """Подпись выбранной категории для One-Hot/битового признака."""
     for prefix in (source + "_", source):
         if display.startswith(prefix) and len(display) > len(prefix):
             rest = display[len(prefix):]
@@ -1469,14 +1325,6 @@ def _categorical_suffix(display: str, source: str) -> str:
 
 
 def _demo_weight(name: str, low: float, high: float) -> float:
-    """Одно «представительное» число для категориального фактора.
-
-    Настоящий вес категориального фактора зависит от выбранной категории
-    (диапазон low..high). Для наглядной формулы показываем одно значение из
-    этого диапазона - детерминированно, чтобы текст не менялся между
-    перерисовками. На расчёт оно не влияет: при подстановке значений
-    используется реальный вес активной категории.
-    """
     if high < low:
         low, high = high, low
     seed = sum((i + 1) * ord(ch) for i, ch in enumerate(str(name)))
@@ -1487,20 +1335,6 @@ def _demo_weight(name: str, low: float, high: float) -> float:
 def _category_contributions(group: dict,
                             categories: dict, tops: dict,
                             means: dict) -> list[dict]:
-    """Вклад каждой категории фактора в единицах итоговой формулы.
-
-    Веса категорий уже пересчитаны в масштаб исходных факторов в
-    ``group["items"]``. Здесь они раскладываются по категориям с учётом
-    выбранного кодирования:
-
-    - One-Hot: вес dummy-колонки; базовая категория (drop_first) = 0;
-    - Ordinal: вес × внутренний номер категории (0, 1, 2, ...);
-    - Target: вес × сглаженное среднее категории;
-    - Бинарное: сумма вес_бита × бит для кода категории.
-
-    Возвращает список словарей ``{"label", "weight", "base"}`` в порядке
-    категорий, как их видит пользователь.
-    """
     name = group["name"]
     encoder = group["encoder"]
     items = group["items"]
@@ -1552,7 +1386,7 @@ def _category_contributions(group: dict,
                          "weight": contribution, "base": pos == 0})
         return rows
 
-    # One-Hot (по умолчанию): одна dummy-колонка на категорию из tops.
+
     order = [str(v) for v in (tops.get(name) or [])]
     if not order:
         return rows
@@ -1571,7 +1405,6 @@ def _category_contributions(group: dict,
 
 
 def _extremes(group: dict) -> tuple[str, float, str, float]:
-    """Самый положительный и самый отрицательный вклад среди категорий."""
     rows = group.get("categories") or []
     if not rows:
         return "", group["max_w"], "", group["min_w"]
@@ -1581,7 +1414,6 @@ def _extremes(group: dict) -> tuple[str, float, str, float]:
 
 
 def _short(text: str, limit: int = 18) -> str:
-    """Обрезает длинную подпись категории по середине."""
     text = str(text)
     if len(text) <= limit:
         return text
@@ -1591,7 +1423,6 @@ def _short(text: str, limit: int = 18) -> str:
 
 
 def _categorical_text(group: dict) -> str:
-    """Символическая запись категориального фактора: крайние + размах."""
     hi_label, hi_w, lo_label, lo_w = _extremes(group)
     if not hi_label and not lo_label:
         return f"{group['name']} [категориальный]"
@@ -1601,18 +1432,11 @@ def _categorical_text(group: dict) -> str:
 
 def _group_contribution(group: dict,
                         features: dict | None) -> tuple[float, str, float]:
-    """Вклад исходного фактора, его запись в формуле и знак для отображения.
-
-    Без features - символическая запись (числовой фактор: вес*имя,
-    категориальный: крайние категории и размах вместо одного веса).
-    С features - реальный вклад при введённых значениях (для One-Hot
-    берётся активная категория).
-    """
     name = group["name"]
     items = group["items"]
     is_split = any(display != name for display, _ in items)
     if not is_split:
-        # Числовой фактор или Ordinal/Target: одна колонка = сам фактор.
+
         weight = items[0][1]
         if features is None:
             return 0.0, f"{_fmt_weight(weight)}*{name}", weight
@@ -1633,7 +1457,7 @@ def _group_contribution(group: dict,
         if abs(value) > 1e-12:
             active.append((display, weight, value))
     if not active:
-        # Выбрана базовая категория One-Hot (drop_first): все dummy = 0.
+
         return 0.0, f"{name} [базовая категория]", 0.0
     total = sum(weight * value for _, weight, value in active)
     parts = []
@@ -1673,7 +1497,6 @@ def _equation_text(equation: dict, features: dict | None = None) -> str:
 
 def format_formula(info: dict, features: dict | None = None,
                    threshold: float | None = None) -> str:
-    """Строка формулы модели; при features - с подстановкой значений."""
     if not info.get("applicable"):
         return info.get("reason") or "Формула не применима."
     task = info.get("task", "Регрессия")
@@ -1692,18 +1515,12 @@ def format_formula(info: dict, features: dict | None = None,
     return "\n".join(lines)
 
 
-# --- Формула с подсказками (rich text) -------------------------------------
+
 
 _TOOLTIP_LIMIT = 40
 
 
 def category_tooltip_html(group: dict, class_title: str = "") -> str:
-    """HTML-подсказка: все категории фактора и их вклад.
-
-    Используется во всплывающей подсказке при наведении на категориальный
-    фрагмент формулы. Показывает всю картину сразу, поэтому сама формула
-    остаётся компактной.
-    """
     rows = group.get("categories") or []
     if not rows:
         return ""
@@ -1720,20 +1537,23 @@ def category_tooltip_html(group: dict, class_title: str = "") -> str:
         weight = row["weight"]
         marker = " (база)" if row.get("base") else ""
         body.append(
-            f"<tr><td>{label}{marker}</td>"
-            f"<td align='right'><b>{weight:+.4f}</b></td></tr>")
+            f"<tr><td style='color:#1a2433; padding:2px 10px 2px 0;'>"
+            f"{label}{marker}</td>"
+            f"<td align='right' style='color:#1a2433; padding:2px 0;'>"
+            f"<b>{weight:+.4f}</b></td></tr>")
     rest = len(rows) - len(shown)
     if rest > 0:
-        body.append(f"<tr><td colspan='2'>… ещё {rest}</td></tr>")
-    table = ("<table cellspacing='0' cellpadding='2'>"
+        body.append(f"<tr><td colspan='2' style='color:#4a5568;'>"
+                    f"… ещё {rest}</td></tr>")
+    table = ("<table cellspacing='0' cellpadding='0' bgcolor='#ffffff' "
+             "style='border-collapse:collapse; background:#ffffff;'>"
              + "".join(body) + "</table>")
-    return f"{head}<br>{table}"
+    return (f"<div style='background:#ffffff; color:#1a2433;'>"
+            f"{head}<br>{table}</div>")
 
 
 def _formula_rows(equation: dict, features: dict | None,
                   limit: int) -> tuple[list[tuple[str, str, str]], dict[str, str], float]:
-    """Строки уравнения: [(знак, фактор_html, подпись_фактора), ...],
-    подсказки и сумма показанных вкладов при подстановке."""
     tooltips: dict[str, str] = {}
     rows: list[tuple[str, str, str]] = []
     total = float(equation["intercept"])
@@ -1767,8 +1587,6 @@ def _formula_rows(equation: dict, features: dict | None,
 
 def _equation_html(equation: dict, features: dict | None,
                    limit: int) -> tuple[str, dict[str, str]]:
-    """Многострочное HTML-уравнение: заголовок, свободный член, по фактору
-    на строку с выравниванием знаков и факторов в таблице без рамок."""
     rows, tips, total = _formula_rows(equation, features, limit)
     title = escape(str(equation["title"]))
     intercept = float(equation["intercept"])
@@ -1795,13 +1613,6 @@ def _equation_html(equation: dict, features: dict | None,
 def formula_html(info: dict, features: dict | None = None,
                  multi_limit: int = 6,
                  single_limit: int = 40) -> tuple[str, dict[str, str]]:
-    """HTML-формула с подсказками по категориальным факторам.
-
-    Возвращает (html, подсказки), где подсказки - словарь «href -> HTML».
-    Каждый фактор выводится отдельной строкой с выравниванием по знаку;
-    многокласс - блок на класс с заголовком z(класс), топ-N факторов и
-    подсказками по полному набору весов категорий.
-    """
     if not info.get("applicable"):
         reason = escape(info.get("reason") or "Формула не применима.")
         return reason, {}
@@ -1827,11 +1638,6 @@ def formula_html(info: dict, features: dict | None = None,
 def recompute_at_threshold(predictions: list[dict], classes: list[str],
                           binary: bool = True,
                           threshold: float = 0.5) -> dict:
-    """Пересчёт метрик/матрицы/предсказаний при смене порога.
-
-    Работает по сохранённым вероятностям объектов (без переобучения модели).
-    Для многоклассовой задачи порог не применяется - используется argmax.
-    """
     if not predictions:
         return {"metrics": {}, "confusion": None, "predictions": []}
     labels = [str(c) for c in (classes or [])]
@@ -1850,7 +1656,7 @@ def recompute_at_threshold(predictions: list[dict], classes: list[str],
         if not binary and isinstance(matrix, (list, tuple)):
             values = np.asarray(matrix, dtype=float)
             best = int(np.argmax(values))
-            # Порог уверенности: объекты ниже порога не получают прогноз.
+
             return best if values[best] >= float(threshold) else -1
         value = row.get("probability")
         if value is None:
@@ -1866,8 +1672,8 @@ def recompute_at_threshold(predictions: list[dict], classes: list[str],
         y_true, y_pred = y_true[keep], y_pred[keep]
 
     metrics = _class_metrics(y_true, y_pred, labels, binary)
-    # Покрытие - доля объектов с прогнозом от всех; _class_metrics видит
-    # только отфильтрованные строки, поэтому считаем здесь.
+
+
     metrics["Coverage"] = covered / total if total else 0.0
     try:
         matrix = confusion_matrix(y_true, y_pred, labels=list(range(len(labels))))
@@ -1895,7 +1701,6 @@ def recompute_at_threshold(predictions: list[dict], classes: list[str],
 
 
 def class_probabilities(model, matrix: np.ndarray) -> np.ndarray | None:
-    """Вероятности классов (predict_proba), если модель их умеет."""
     if not hasattr(model, "predict_proba"):
         return None
     try:
@@ -1906,7 +1711,6 @@ def class_probabilities(model, matrix: np.ndarray) -> np.ndarray | None:
 
 def class_rows(y_true: np.ndarray, proba: np.ndarray, labels: list[str],
                binary: bool, threshold: float) -> list[dict]:
-    """Строки «факт / вероятность / прогноз» для одной выборки."""
     rows: list[dict] = []
     labels = [str(c) for c in (labels or [])]
     if proba is None or np.asarray(proba).ndim != 2:
@@ -1940,7 +1744,6 @@ def bootstrap_ci_class(y_true, y_pred, labels: list | None = None,
                        binary: bool = True, iters: int = BOOTSTRAP_ITERS,
                        conf: float = BOOTSTRAP_CONF,
                        seed: int = 42) -> dict[str, tuple[float, float]]:
-    """Доверительный интервал метрик классификации через бутстрэп."""
     yt = np.asarray(y_true)
     yp = np.asarray(y_pred)
     n = len(yt)
@@ -1971,7 +1774,6 @@ def bootstrap_ci_class(y_true, y_pred, labels: list | None = None,
 
 def bootstrap_ci(y_true, y_pred, iters: int = BOOTSTRAP_ITERS,
                  conf: float = BOOTSTRAP_CONF, seed: int = 42) -> dict[str, tuple[float, float]]:
-    """Доверительный интервал метрик: пересэмплирование предсказаний с возвращением."""
     yt = np.asarray(y_true, dtype=float)
     yp = np.asarray(y_pred, dtype=float)
     n = len(yt)
@@ -2000,11 +1802,6 @@ def bootstrap_ci(y_true, y_pred, iters: int = BOOTSTRAP_ITERS,
 
 
 def class_coverage(parts: dict[str, tuple[pd.DataFrame, pd.Series]]) -> dict:
-    """Сколько объектов каждого класса попало в каждую выборку.
-
-    Возвращает части, список классов, счётчики и перечень «класс - часть»,
-    где класс отсутствует (нулевое покрытие).
-    """
     names = [name for name in ("train", "val", "test") if name in parts]
     labels = sorted({str(value) for name in names
                      for value in parts[name][1].dropna().tolist()})
@@ -2022,12 +1819,6 @@ def class_coverage(parts: dict[str, tuple[pd.DataFrame, pd.Series]]) -> dict:
 
 
 def _ensure_class_coverage(parts: dict[str, tuple[pd.DataFrame, pd.Series]]) -> None:
-    """Гарантирует наличие каждого класса в каждой выборке.
-
-    Если класс пропал из выборки, объект переносится из выборки, где этого
-    класса с избытком; для сохранения размера выборок выполняется обмен
-    с объектом другого класса.
-    """
     names = [name for name in ("train", "val", "test") if name in parts]
     if len(names) < 2:
         return
@@ -2035,7 +1826,7 @@ def _ensure_class_coverage(parts: dict[str, tuple[pd.DataFrame, pd.Series]]) -> 
                      for value in parts[name][1].dropna().tolist()})
     if not labels:
         return
-    # Ограничение на число правок: каждая правка исправляет одно пропускание.
+
     for _guard in range(4 * len(labels) * len(names)):
         counts = {name: parts[name][1].astype(str).value_counts().to_dict()
                   for name in names}
@@ -2049,7 +1840,7 @@ def _ensure_class_coverage(parts: dict[str, tuple[pd.DataFrame, pd.Series]]) -> 
         donors = [name for name in names if name != part
                   and counts[name].get(label, 0) >= 2]
         if not donors:
-            # Единственный объект тоже переносим - лучше, чем пустая часть.
+
             donors = [name for name in names if name != part
                       and counts[name].get(label, 0) >= 1]
         if not donors:
@@ -2059,8 +1850,8 @@ def _ensure_class_coverage(parts: dict[str, tuple[pd.DataFrame, pd.Series]]) -> 
         x_donor, y_donor = parts[donor]
         moving_index = y_donor[y_donor.astype(str) == label].index[0]
         x_dest, y_dest = parts[part]
-        # Обмен: возвращаем в донора объект класса, которого в нужной
-        # выборке с избытком, чтобы размеры выборок не менялись.
+
+
         back_index = None
         for candidate, count in counts[part].items():
             if count < 2:
@@ -2090,12 +1881,6 @@ MIN_VAL_OBJECTS = 10
 
 
 def split_limits(n_rows: int) -> dict:
-    """Допустимые доли нарезки в зависимости от размера датасета.
-
-    Маленькому датасету нельзя отдавать под тест/валидацию большой процент:
-    выборки получаются слишком короткими, и оценка теряет смысл. Возвращает
-    максимальные доли test/val и минимальное число объектов в них.
-    """
     n = max(1, int(n_rows))
     if n < 200:
         max_test, max_val = 0.10, 0.10
@@ -2105,8 +1890,8 @@ def split_limits(n_rows: int) -> dict:
         max_test, max_val = 0.30, 0.20
     else:
         max_test, max_val = 0.40, 0.25
-    # Минимум объектов не должен превышать физически возможное при max-доле:
-    # иначе маленький датасет нельзя было бы нарезать вообще.
+
+
     min_test = max(3, min(50, int(round(n * 0.06))))
     min_val = max(3, min(40, int(round(n * 0.04))))
     min_test = max(0, min(min_test, int(n * max_test)))
@@ -2123,7 +1908,6 @@ def split_limits(n_rows: int) -> dict:
 
 
 def split_limits_text(n_rows: int) -> str:
-    """Подсказка для формы: какой процент нарезки допустим."""
     limits = split_limits(n_rows)
     n = max(1, int(limits["rows"]))
     lo_test = limits["min_test"] / n * 100
@@ -2141,11 +1925,6 @@ def split_limits_text(n_rows: int) -> str:
 
 
 def default_positive_class(labels: list[str]) -> str:
-    """Класс, который считается положительным (1) по умолчанию.
-
-    Для 0/1 положительным берётся «1», для словесных меток - последний
-    по алфавиту (как было до появления ручного выбора).
-    """
     labels = [str(c) for c in (labels or [])]
     if len(labels) < 2:
         return labels[0] if labels else ""
@@ -2155,7 +1934,6 @@ def default_positive_class(labels: list[str]) -> str:
 
 
 def _binary_labels(labels: list[str], positive_class: str | None) -> list[str]:
-    """Порядок классов для бинаря: положительный класс всегда индекс 1."""
     labels = sorted(str(c) for c in labels)
     if len(labels) == 2 and positive_class is not None:
         positive = str(positive_class)
@@ -2169,13 +1947,6 @@ def split_parts(df: pd.DataFrame, target: str, factors: list[str],
                 train_share: float, val_share: float,
                 seed: int, task: str = "Регрессия",
                 split_mode: str = "Стратификация") -> dict[str, tuple[pd.DataFrame, pd.Series]]:
-    """Делит данные на train/val/test так же, как это делает обучение модели.
-
-    В регрессии валидационная выборка не используется - всегда train/test.
-    В классификации каждый класс обязан присутствовать в каждой выборке.
-    split_mode: «Стратификация» (случайно с сохранением долей классов),
-    «Без стратификации» (случайно) или «По порядку» (последовательные срезы).
-    """
     if task == "Классификация":
         y_all = df[target].astype("string")
     else:
@@ -2185,8 +1956,8 @@ def split_parts(df: pd.DataFrame, target: str, factors: list[str],
     mask = y_all.notna()
     data, y_all = data[mask], y_all[mask]
 
-    # Ограничение нарезки по размеру датасета: маленькому датасету нельзя
-    # отдавать под тест/валидацию большой процент.
+
+
     total_rows = len(y_all)
     limits = split_limits(total_rows)
     test_share = max(0.0, 1.0 - train_share - val_share)
@@ -2212,12 +1983,12 @@ def split_parts(df: pd.DataFrame, target: str, factors: list[str],
 
     classification = task == "Классификация"
     sequential = split_mode == "По порядку"
-    # Требование «каждый класс в каждой выборке» относится только к
-    # стратификации: без неё редкие классы могут не попасть в часть выборок,
-    # и это не повод блокировать разбиение.
+
+
+
     if classification and split_mode == "Стратификация":
         counts = y_all.astype(str).value_counts()
-        # Валидация создаётся только при достаточном остатке после train.
+
         has_val = val_share > 0 and len(y_all) * (1 - train_share) > 10
         need = 3 if has_val else 2
         short = counts[counts < need]
@@ -2286,11 +2057,6 @@ def compare_candidates(df: pd.DataFrame, target: str, factors: list[str],
                        balanced: bool = False,
                        split_mode: str = "Стратификация",
                        positive_class: str | None = None) -> list[dict]:
-    """Сравнение кандидатов на train+val - тест в оценке не участвует.
-
-    strategy="k-fold" - k-кратная кросс-валидация на train+val;
-    strategy="hold-out" - обучение на train, проверка на отложенной валидации.
-    """
     if not factors:
         raise ValueError("Не выбрано ни одного фактора.")
     if not candidates:
@@ -2321,12 +2087,11 @@ def compare_candidates(df: pd.DataFrame, target: str, factors: list[str],
             if not classification:
                 return labels_series.to_numpy(dtype=float)
             series = labels_series.astype(str)
-            # Кодируем метки в индексы, чтобы бинарная положительная = 1.
+
             codes = [label_codes.get(v, -1) for v in series]
             return np.asarray(codes, dtype=int)
 
         def fit_target(labels_series) -> pd.Series:
-            """Целевые значения для обучения: числа для регрессии, коды классов."""
             if not classification:
                 return pd.to_numeric(labels_series, errors="coerce")
             series = labels_series.astype(str)
@@ -2440,7 +2205,6 @@ def train_model(df: pd.DataFrame, target: str, factors: list[str], algo: str, sc
                 balanced: bool = False,
                 split_mode: str = "Стратификация",
                 positive_class: str | None = None) -> dict:
-    """Обучение модели: сплит, кодирование, масштабирование, вклады, метрики."""
     if not factors:
         raise ValueError("Не выбрано ни одного фактора.")
     if not 0 < train_share < 1:
@@ -2459,8 +2223,8 @@ def train_model(df: pd.DataFrame, target: str, factors: list[str], algo: str, sc
     binary = True
     balance = {}
     if classification:
-        # Словарь классов берём по всему столбцу цели, а не только по train:
-        # редкий класс может целиком попасть в val/test и уронить LabelEncoder.
+
+
         labels = sorted(df[target].dropna().astype(str).unique())
         labels = _binary_labels(labels, positive_class)
         codes = {label: i for i, label in enumerate(labels)}
@@ -2501,7 +2265,7 @@ def train_model(df: pd.DataFrame, target: str, factors: list[str], algo: str, sc
         for part in y_np:
             proba = class_probabilities(model, matrices[part])
             probabilities[part] = proba
-        # Порог подбираем по вероятностям валидации, если она есть.
+
         tune_proba = probabilities.get("val")
         if tune_proba is not None and len(tune_proba):
             threshold_source = "val"
@@ -2585,6 +2349,8 @@ def train_model(df: pd.DataFrame, target: str, factors: list[str], algo: str, sc
     return {
         "algo": algo,
         "task": task,
+        "target": target,
+        "factors": list(factors),
         "is_tree": is_tree,
         "tree": tree_params,
         "scaler": scaler_name,

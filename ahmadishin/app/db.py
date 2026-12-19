@@ -146,7 +146,6 @@ class Database:
 
     @staticmethod
     def _migrate(con: sqlite3.Connection) -> None:
-        """Добавляет колонки ДИ в базы, созданные до их появления."""
         columns = {row[1] for row in
                    con.execute("PRAGMA table_info(metric_value)").fetchall()}
         for name, kind in (("ci_low", "REAL"), ("ci_high", "REAL"),
@@ -165,7 +164,7 @@ class Database:
             if name not in columns:
                 con.execute(f"ALTER TABLE hypothesis ADD COLUMN {name} {kind}")
         con.execute("UPDATE hypothesis SET kind='stat' WHERE kind IS NULL")
-        # Разбиение по классам: таблица появилась позже (новые базы - из SCHEMA).
+
         con.execute(
             "CREATE TABLE IF NOT EXISTS split_class ("
             " model_id INTEGER REFERENCES model(id), part TEXT,"
@@ -294,7 +293,6 @@ class Database:
             return int(cur.lastrowid)
 
     def save_model_params(self, model_id: int, params: dict) -> None:
-        """JSON-параметры классификации (порог, классы, баланс, матрица и т.п.)."""
         import json
         rows = [(model_id, str(k), json.dumps(v, ensure_ascii=False))
                 for k, v in params.items()]
@@ -317,7 +315,6 @@ class Database:
             )
 
     def save_model_blob(self, model_id: int, artifact: dict) -> None:
-        """Сериализует модель + препроцессор в BLOB для повторного применения."""
         import io
         import joblib
         try:
@@ -336,7 +333,6 @@ class Database:
             )
 
     def load_model_blob(self, model_id: int) -> dict | None:
-        """Возвращает артефакт модели или None, если его нет/не удалось прочитать."""
         import io
         import joblib
         with self._connect() as con:
@@ -387,7 +383,6 @@ class Database:
                     )
 
     def save_split_classes(self, model_id: int, coverage: dict | None) -> None:
-        """Разбиение «класс × выборка» - как было при обучении модели."""
         if not coverage:
             return
         counts = coverage.get("counts") or {}
@@ -405,7 +400,6 @@ class Database:
             )
 
     def load_split_classes(self, model_id: int) -> dict | None:
-        """Восстанавливает покрытие классов в формате class_coverage()."""
         with self._connect() as con:
             cur = con.execute(
                 "SELECT part, class, n_objects FROM split_class WHERE model_id=?",
@@ -429,14 +423,14 @@ class Database:
     def list_models(self, task_id: int) -> list[dict]:
         with self._connect() as con:
             cur = con.execute(
-                "SELECT id, name, model_type, encoder, scaler, n_features FROM model"
-                " WHERE task_id=? ORDER BY id", (task_id,),
+                "SELECT m.id, m.name, m.model_type, m.encoder, m.scaler, m.n_features,"
+                " t.target AS target FROM model m LEFT JOIN task t ON t.id = m.task_id"
+                " WHERE m.task_id=? ORDER BY m.id", (task_id,),
             )
             columns = [d[0] for d in cur.description]
             return [dict(zip(columns, row)) for row in cur.fetchall()]
 
     def list_all_models(self) -> list[dict]:
-        """Все сохранённые модели (для формы тестирования)."""
         with self._connect() as con:
             cur = con.execute(
                 "SELECT m.id, m.name, m.model_type, m.encoder, m.scaler,"
@@ -455,7 +449,6 @@ class Database:
 
     @staticmethod
     def model_task_type(model_type: str | None) -> str:
-        """Тип задачи по алгоритму модели."""
         text = str(model_type or "").lower()
         return ("Классификация"
                 if ("классификац" in text or "логистич" in text)
@@ -529,8 +522,8 @@ class Database:
             record["split"] = (sizes.get("train", 0), sizes.get("val", 0),
                                sizes.get("test", 0))
 
-        # Покрытие классов: сначала из отдельной таблицы, для старых
-        # записей - из JSON-параметров.
+
+
         record["class_coverage"] = (self.load_split_classes(model_id)
                                     or params.get("class_coverage"))
         return record

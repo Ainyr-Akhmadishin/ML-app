@@ -27,8 +27,8 @@ class AppState:
 
     def reset(self, df, source_path: str, separator: str, encoding: str) -> None:
         self.df = df
-        # Исходный снимок датасета: при смене цели или типа задачи рабочая
-        # страница возвращается к нему, а не к данным после подготовки.
+
+
         self.raw_df = df.copy()
         self.source_path = source_path
         self.separator = separator

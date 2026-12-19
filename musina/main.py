@@ -306,7 +306,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setStyleSheet(MUSINA_STYLESHEET)
 
         self.db = DatabaseManager(db_path or os.path.join(BASE_DIR, "ml_app.db"))
-        self.task_id = 2  # Автоматически задача Мусиной (loves_count)
+        self.task_id = 2
         self.df_raw = None
         self.feature_specs = []
         self.dt_by_col = {}
@@ -493,7 +493,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.targetCombo.setCurrentText(self.target_col)
         self.targetCombo.blockSignals(False)
 
-        # По умолчанию фильтр не ограничивает выборку (все 8495 строк!)
+
         self.fltColCombo.blockSignals(True)
         self.fltColCombo.clear()
         self.fltColCombo.addItems([""] + num_cols)
@@ -584,7 +584,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._refresh_eval_tab(save_plot=False)
         self._refresh_interp_tab(save_plot=False)
 
-    # ==================== ИАД ====================
+
     def run_eda_and_save(self):
         if self.df_raw is None:
             return
@@ -699,7 +699,7 @@ class MainWindow(QtWidgets.QMainWindow):
         embed_figure(self.edaPlotContainer, fig)
         return fig
 
-    # ==================== ФАКТОРЫ И ГИПОТЕЗЫ ====================
+
     def _compose_hypothesis_text(self):
         f1 = self.hypColCombo.currentText()
         kind = self.hypKindCombo.currentText()
@@ -850,7 +850,7 @@ class MainWindow(QtWidgets.QMainWindow):
         embed_figure(self.hypPlotContainer, fig)
         return fig
 
-    # ==================== МОДЕЛЬ ====================
+
     def _on_algo_change(self, algo: str):
         if algo == "GradientBoostingRegressor":
             self.hpNestEdit.setText("150")
@@ -1004,7 +1004,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 [[f["col_name"], f["eval_kind"], f"{f['weight_val']:+.5f}", f["impact_direction"]] for f in feats],
             )
 
-    # ==================== ОЦЕНКА ====================
+
     def show_metrics_dictionary(self):
         items = self.db.get_metrics_dictionary()
         text = "\n".join(f"{m['name']} — {m['opt_direction']}\n  Формула: {m['formula']}" for m in items)
@@ -1118,7 +1118,7 @@ class MainWindow(QtWidgets.QMainWindow):
         embed_figure(self.evalPlotContainer, fig)
         return fig
 
-    # ==================== ИНТЕРПРЕТАЦИЯ ====================
+
     def _rebuild_whatif_fields(self, top_feature_names: list):
         layout = self.wfFieldsContainer.layout()
         while layout.count():
@@ -1217,7 +1217,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._plot_interp_charts(feats, self.last_top_effects, active["algo_name"])
 
     def _plot_interp_charts(self, feats: list, effects: list, algo_name: str):
-        # Сетка 2x2: подписи не наезжают друг на друга
+
         fig = Figure(figsize=(10.5, 5.2), dpi=95)
         ax_imp = fig.add_subplot(221)
         top_f = list(reversed(feats[:10]))

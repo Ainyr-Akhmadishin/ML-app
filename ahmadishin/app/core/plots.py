@@ -29,13 +29,6 @@ FILL_DPI = 100
 
 
 def _png(fig, exact: bool = False) -> bytes:
-    """PNG фигуры.
-
-    exact=True - картинка рендерится ровно в размер контейнера
-    (figsize задан в дюймах при dpi=FILL_DPI). Никакого bbox_inches='tight':
-    он менял пропорции, и картинка приходила в холст не того размера,
-    из-за чего её приходилось растягивать и текст «плющило».
-    """
     fig.tight_layout()
     buffer = BytesIO()
     if exact:
@@ -146,15 +139,10 @@ def count(df: pd.DataFrame, col: str) -> bytes:
 
 def class_balance(df: pd.DataFrame, target: str,
                   figsize: tuple[float, float] | None = None) -> bytes:
-    """Дисбаланс классов цели: все классы, число объектов и доля.
-
-    В отличие от count() не обрезает до топ-20, иначе редкие классы
-    (например, 4 объекта из 8493) просто не видны на графике.
-    """
     if not target or target not in df.columns:
         raise ValueError("Целевая переменная не выбрана.")
     s = df[target].dropna().astype(str)
-    counts = s.value_counts()  # сортировка по убыванию
+    counts = s.value_counts()
     if counts.empty:
         raise ValueError("В целевой переменной нет значений.")
     total = int(counts.sum())
@@ -184,11 +172,6 @@ def class_balance(df: pd.DataFrame, target: str,
 
 def group_means(df: pd.DataFrame, feature: str, target: str,
                 max_groups: int = 20) -> bytes:
-    """Среднее цели по категориям признака.
-
-    Берём самые частые категории (редкие сводятся в «прочее»), чтобы
-    столбики с единичными наблюдениями не создавали ложных выбросов.
-    """
     y = pd.to_numeric(df[target], errors="coerce")
     text = df[feature].astype(object).where(df[feature].notna(), other=None)
     part = pd.DataFrame({"g": text, "y": y}).dropna()
@@ -244,21 +227,14 @@ def metrics_bar(names: list[str], values: dict[str, list[float]],
                 figsize: tuple[float, float] | None = None,
                 metrics: tuple[str, ...] | None = None,
                 titles: dict[str, str] | None = None) -> bytes:
-    """Столбики метрик по моделям, по отдельной панели на метрику.
-
-    metrics - список метрик (по умолчанию MAE/MSE/R²);
-    intervals - доверительные интервалы (низ, верх) для каждого столбика;
-    если заданы, на столбиках рисуются усы;
-    titles - подписи панелей (например, «F1 (macro)» вместо ключа «F1»).
-    """
     if not names:
         return b""
     metrics = metrics or ("MAE", "MSE", "R²")
     if figsize is not None:
         size = figsize
     elif len(metrics) > 2:
-        # Много метрик - сетка 2×N: картинка ближе к квадрату и не
-        # превращается в тонкую полоску в широкой панели.
+
+
         size = (max(6.0, 4.2 * min(2, len(metrics))),
                 max(4.0, 0.40 * len(names) * ((len(metrics) + 1) // 2) + 1.9))
     else:

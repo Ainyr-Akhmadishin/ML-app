@@ -1,4 +1,3 @@
-"""Подготовка данных: качество, пропуски, дубли, константы, откат изменений."""
 from __future__ import annotations
 
 import pandas as pd
@@ -44,7 +43,6 @@ class PrepTabMixin:
         self._loading_quality = False
 
     def _on_quality_header_clicked(self, section: int) -> None:
-        """Клик по заголовку «✓» отмечает или снимает все факторы."""
         if section != 0:
             return
         total = self.tbl_quality.rowCount()
@@ -79,7 +77,6 @@ class PrepTabMixin:
         self._fill_selected = None if len(checked) == total else set(checked)
 
     def _quality_selected_columns(self) -> list[str] | None:
-        """None - все факторы, иначе отмеченные в таблице качества."""
         total = self.tbl_quality.rowCount()
         if not total:
             return None
@@ -101,21 +98,14 @@ class PrepTabMixin:
             return 0.0
 
     def _prep_text(self) -> str:
-        """Последнее действие - целиком, оно многострочное."""
         return self._prep_log[-1] if self._prep_log else ""
 
     def _on_prep_options_changed(self, *_args) -> None:
-        """Пороги меняют пометки «будет удалён» в отчёте и дубли в факторах."""
         if self.state.df is not None and not self.state.df.empty:
             self._refresh_prep(redraw=False)
             self._fill_factors_table(self.state.df)
 
     def _on_quality_row_clicked(self, row: int, column: int) -> None:
-        """Клик по ячейке показывает подходящий к ней график справа.
-
-        «Проп.» - матрица пропусков, «r» - связь с целью,
-        «Проблема» - график по типу найденной проблемы.
-        """
         if self.state.df is None or not 0 <= row < self.tbl_quality.rowCount():
             return
         if column == 0:
@@ -153,13 +143,6 @@ class PrepTabMixin:
         self.gallery.show_single(data, title)
 
     def _push_prep_state(self, kind: str = "prep", tab: str = "eda") -> None:
-        """Запоминает данные и состояние кодирования до действия.
-
-        ``kind`` - что за действие («prep» - подготовка, «delete» - удаление
-        факторов, «encoding» - кодирование), ``tab`` - этап, с которого оно
-        сделано: «← Назад» откатывает только действия того этапа, на котором
-        пользователь сейчас находится.
-        """
         df = self.state.df
         if df is None:
             return
@@ -178,7 +161,6 @@ class PrepTabMixin:
             self._prep_history.pop(0)
 
     def _restore_prep_snapshot(self, snapshot: dict) -> None:
-        """Восстанавливает состояние данных из снимка истории."""
         self.state.df = snapshot["df"]
         self.state.factors = [f for f in snapshot["factors"]
                               if f in self.state.df.columns]
@@ -191,7 +173,6 @@ class PrepTabMixin:
         self.refresh()
 
     def _last_action_on(self, tab: str, kinds: tuple[str, ...]) -> dict | None:
-        """Последний снимок истории, сделанный на этапе ``tab``."""
         for snapshot in reversed(self._prep_history):
             if snapshot.get("tab") == tab and snapshot.get("kind") in kinds:
                 return snapshot
@@ -262,10 +243,6 @@ class PrepTabMixin:
             filled, f"Пропуски обработаны ({how}):\n" + "\n".join(log[:12]))
 
     def _confirm_row_drop(self, columns: list[str] | None) -> str | None:
-        """Подтверждение удаления строк: describes отмеченные признаки.
-
-        Возвращает текст для журнала или None, если пользователь отказался.
-        """
         df = self.state.df
         if df is None or df.empty:
             return None
@@ -334,11 +311,6 @@ class PrepTabMixin:
                      + (" …" if len(dropped) > 15 else ""))
 
     def apply_drop_empty(self) -> None:
-        """Удаляет столбцы, доля пропусков в которых не ниже порога.
-
-        Галочки в таблице качества ограничивают набор признаков; цель
-        и ничего не отмеченное (все галочки) сегментируют как «все».
-        """
         df = self.state.df
         if df is None or df.empty:
             QMessageBox.warning(self, "Пустые признаки", "Сначала загрузите данные.")
@@ -374,8 +346,8 @@ class PrepTabMixin:
             return
         snapshot = self._prep_history.pop()
         if snapshot.get("kind") == "encoding":
-            # «Отменить кодирование» - отдельное действие: снимаем только
-            # кодирование, не трогая удаления/подготовку.
+
+
             self.state.df = snapshot["df"]
             self._base_df = snapshot["base_df"]
             self._base_factors = list(snapshot["base_factors"])
@@ -384,12 +356,6 @@ class PrepTabMixin:
         self._restore_prep_snapshot(snapshot)
 
     def undo_last_action(self, tab: str, kinds: tuple[str, ...]) -> bool:
-        """Откатывает последнее действие этапа ``tab`` (если оно было).
-
-        Снимок ищется с конца истории: действие могло быть сделано раньше
-        других на соседнем этапе - тогда снимается именно оно, а более
-        поздние чужие действия остаются.
-        """
         for index in range(len(self._prep_history) - 1, -1, -1):
             snapshot = self._prep_history[index]
             if snapshot.get("tab") == tab and snapshot.get("kind") in kinds:

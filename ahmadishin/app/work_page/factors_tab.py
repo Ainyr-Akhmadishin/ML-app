@@ -1,4 +1,3 @@
-"""Вкладка «Факторы и гипотезы»: отбор признаков, кодирование, гипотезы."""
 from __future__ import annotations
 
 import pandas as pd
@@ -274,10 +273,6 @@ class FactorsTabMixin:
                 check.setCheckState(Qt.Checked)
 
     def _clean_flagged(self) -> None:
-        """Удаляет факторы, отмеченные галочкой «Вкл.».
-
-        Действие обратимо через «Отменить» на вкладке ИАД.
-        """
         df = self.state.df
         if df is None or df.empty:
             QMessageBox.warning(self, "Удалить выбранные",
@@ -329,8 +324,8 @@ class FactorsTabMixin:
             QMessageBox.warning(self, "Кодирование", "Не удалось закодировать признаки.")
             return
 
-        # Снимок до кодирования: «← Назад» с «Факторов» вернёт данные и
-        # факторы к этому состоянию так же, как «Отменить кодирование».
+
+
         self._push_prep_state(kind="encoding", tab="factors")
         if self._base_df is None:
             self._base_df = state.df.copy()
@@ -363,7 +358,6 @@ class FactorsTabMixin:
         self.refresh()
 
     def undo_encoding(self) -> None:
-        """Кнопка «Отменить кодирование»: возврат к состоянию до кодирования."""
         if self._base_df is None:
             return
         self.state.df = self._base_df
@@ -487,7 +481,6 @@ class FactorsTabMixin:
         self._loading_hypotheses = False
 
     def _fill_eval_hypotheses(self) -> None:
-        """Чек-лист гипотез на вкладке «Интерпретация»."""
         table = self.tbl_interp_hypotheses
         table.setRowCount(len(self._hypotheses))
         for r, record in enumerate(self._hypotheses):
@@ -531,11 +524,6 @@ class FactorsTabMixin:
             status.setText(verdict or "не проверена")
 
     def _current_factors(self) -> list[str] | None:
-        """Факторы для обучения: только выбранные вручную.
-
-        Ветка автоподбора сохранена на случай возврата галочки «Авто», но
-        сама галочка скрыта и вызвать её из интерфейса нельзя.
-        """
         state = self.state
         factors = self._selected_factors()
         auto = getattr(self, "chk_auto_factors", None)

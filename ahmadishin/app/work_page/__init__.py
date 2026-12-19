@@ -1,16 +1,3 @@
-"""Рабочая страница (пакет).
-
-page.py          - каркас: инициализация, раскладка, графики
-dataset_tab.py   - «Данные» и «ИАД»
-prep_tab.py      - «Подготовка данных»
-factors_tab.py   - «Факторы и гипотезы»
-model_tab.py     - «Модель»
-eval_tab.py      - «Оценка»
-interpret_tab.py - «Интерпретация»
-task_sync.py     - тип задачи и синхронизация контролов
-constants.py     - константы и настройки
-helpers.py       - помощники для таблиц
-"""
 from __future__ import annotations
 
 from .constants import (

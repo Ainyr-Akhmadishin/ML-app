@@ -816,7 +816,7 @@ class DatabaseManager:
             return [dict(r) for r in feats], (dict(summary) if summary else None)
 
     def save_plot_artifact(self, task_id: int, run_id, plot_type_name: str, stage_order: int, title: str, file_path: str):
-        if not file_path:      # графики не сохраняются на диск — артефакт не пишем
+        if not file_path:
             return
         with self._connect() as conn:
             pt_row = conn.execute("SELECT plot_type_id FROM dict_plot_type WHERE name = ?;", (plot_type_name,)).fetchone()

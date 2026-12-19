@@ -1,4 +1,3 @@
-"""Панель стилей приложения."""
 
 from __future__ import annotations
 
@@ -353,7 +352,7 @@ QSplitter::handle:hover {{ background: #dbe6f8; }}
 QStatusBar {{ color: #64748b; }}
 QMessageBox {{ background: #ffffff; }}
 QToolTip {{
-    background: #ffffff;
+    background-color: #ffffff;
     color: #1a2433;
     border: 1px solid #d3def2;
     padding: 4px 6px;
@@ -362,7 +361,6 @@ QToolTip {{
 
 
 def heading(label, size: int, bold: bool = True) -> None:
-    """Шрифт заголовка задаётся кодом - размер не рассогласуется с layout."""
     font = label.font()
     font.setPointSize(size)
     font.setBold(bold)

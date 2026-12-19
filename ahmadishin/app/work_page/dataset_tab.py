@@ -1,4 +1,3 @@
-"""Вкладки «Данные» и «ИАД»: таблицы датасета, графики, дисбаланс классов."""
 from __future__ import annotations
 
 import pandas as pd
@@ -17,7 +16,6 @@ from .helpers import _clean_factors, _fill_table
 
 class DatasetTabMixin:
     def _reset_task_state(self) -> None:
-        """Полностью очищает состояние этапов «Факторы/Модель/Оценка»."""
         self._factors_loaded = False
         self._auto_chosen = []
         self._base_df = None
@@ -34,8 +32,8 @@ class DatasetTabMixin:
         self._coef_result = None
         self._eval_threshold_value = None
         self._eval_locked = False
-        # Исходные данные: подготовка (удалённые столбцы/строки, пропуски)
-        # отменяется, чтобы факторы новой цели были в полном наборе.
+
+
         if self.state.raw_df is not None:
             self.state.df = self.state.raw_df.copy()
         self.state.factors = []
@@ -43,12 +41,12 @@ class DatasetTabMixin:
         self._reset_table(self.tbl_metrics)
         self._reset_table(self.tbl_confusion)
         self._reset_table(self.tbl_predictions)
-        # У таблицы вкладов факторов сохраняем заголовки и ширины колонок:
-        # очищаем только строки, иначе после сброса она остаётся без колонок
-        # и выглядит пустым прямоугольником.
+
+
+
         self.tbl_interp_weights.setRowCount(0)
         self._reset_table(self.tbl_interp_metrics)
-        # У чек-листа гипотез сохраняем заголовки и ширины колонок.
+
         self.tbl_interp_hypotheses.setRowCount(0)
         self._reset_table(self.tbl_split_coverage)
         self._reset_table(self.tbl_compare)
@@ -59,8 +57,6 @@ class DatasetTabMixin:
         if hasattr(self, "model_gallery"):
             self.model_gallery.show_message(
                 "График коэффициентов появится после обучения модели")
-        if hasattr(self, "eval_gallery"):
-            self.eval_gallery.clear()
         if hasattr(self, "lbl_eval_formula"):
             self.lbl_eval_formula.setText("")
             self._eval_formula_tooltips = {}
@@ -98,7 +94,6 @@ class DatasetTabMixin:
         _fill_table(self.tbl_stats, describe(df))
 
     def _refresh_prep(self, redraw: bool = True) -> None:
-        """Заполняет диагностическую таблицу подготовки данных."""
         df = self.state.df
         if df is None or df.empty:
             self.tbl_quality.setRowCount(0)
@@ -145,13 +140,11 @@ class DatasetTabMixin:
         self.lbl_prep_log.setText(summary)
 
     def _feature_chart(self, df: pd.DataFrame, col: str) -> tuple[bytes, str]:
-        """Распределение признака: гистограмма или частоты категорий."""
         if detect_kind(df[col]) == "Категориальный":
             return plots.count(df, col), f"Частоты категорий - {col}"
         return plots.hist(df, col), f"Распределение - {col}"
 
     def _corr_chart(self, df: pd.DataFrame, col: str) -> tuple[bytes, str]:
-        """Связь признака с целью: рассеяние или средние по категориям."""
         target = self.state.target
         if target and target in df.columns:
             if detect_kind(df[col]) == "Категориальный":
@@ -208,7 +201,6 @@ class DatasetTabMixin:
                                 "Не удалось построить графики:\n" + "\n".join(errors))
 
     def open_eda_balance(self) -> None:
-        """Подвкладка «Дисбаланс классов» - только для классификации."""
         if getattr(self.state, "task_type", "") != "Классификация":
             QMessageBox.information(
                 self, "Дисбаланс классов",
@@ -222,7 +214,6 @@ class DatasetTabMixin:
         self.edaStack.setCurrentWidget(self.page_eda_main)
 
     def _build_eda_balance_chart(self) -> None:
-        """График и текстовая сводка о дисбалансе классов цели."""
         target = self.state.target
         df = self.state.df
         if not target or target not in (df.columns if df is not None else []):
@@ -265,15 +256,13 @@ class DatasetTabMixin:
                      "• Accuracy не информативна.<br>"
                      "• Смотрите macro-F1 и recall по каждому классу.<br>"
                      "• Классы с единицами объектов на тесте не оцениваются "
-                     "устойчиво: их стоит объединить или добрать данные.<br>"
-                     "• Отметьте «Учитывать дисбаланс классов» здесь или на "
-                     "вкладке «Модели».")
+                     "устойчиво: их стоит объединить или добрать данные.")
         else:
             text += "Заметного дисбаланса нет (порог 2:1)."
         self.lbl_eda_balance_summary.setText(text)
         self.lbl_eda_balance_summary.setTextFormat(Qt.RichText)
         self.lbl_eda_balance_summary.setStyleSheet("color: #1a2433;")
-        # Пропорции графика пересчитываются, когда сплиттер меняет размер.
+
         self._balance_target = target
 
     def _refresh_lists(self) -> None:
@@ -304,7 +293,6 @@ class DatasetTabMixin:
         self._refresh_hypotheses()
 
     def _group_features(self, df: pd.DataFrame, target: str | None) -> list[str]:
-        """Факторы, по которым group_means реально строит «средние по группам»."""
         features: list[str] = []
         y = (pd.to_numeric(df[target], errors="coerce")
              if target and target in df.columns else None)
@@ -320,8 +308,8 @@ class DatasetTabMixin:
                 if int(parts.dropna().nunique()) < 2:
                     continue
                 if y is not None:
-                    # Как в group_means: только строки с числовой целью и
-                    # непустым фактором должны дать >= 2 групп.
+
+
                     mask = y.notna() & parts.notna()
                     if int(parts[mask].astype(str).nunique()) < 2:
                         continue

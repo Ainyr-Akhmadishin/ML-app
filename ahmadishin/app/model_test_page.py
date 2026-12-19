@@ -1,18 +1,12 @@
-"""Форма тестирования обученных моделей.
-
-Пользователь выбирает сохранённую модель, вводит значения её факторов и по
-кнопке получает предсказание целевого признака. Набор полей строится
-динамически по факторам выбранной модели.
-"""
 from __future__ import annotations
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
-    QComboBox, QFrame, QLabel, QLineEdit, QMessageBox, QPushButton, QToolTip,
-    QWidget
+    QComboBox, QFrame, QLabel, QLineEdit, QMessageBox, QPushButton, QWidget
 )
 
+from .widgets.hint import hide_html_hint, show_html_hint
 from .core.ml import (
     format_formula, formula_html, linear_formula, predict_with_artifact
 )
@@ -73,10 +67,7 @@ class ModelTestPage(QWidget):
         self.btn_predict.clicked.connect(self._predict)
         self.cmb_model.currentIndexChanged.connect(self._on_model_changed)
 
-        self.setStyleSheet("QWidget { background: #f3f6fc; }")
-
     def refresh(self) -> None:
-        """Перечитывает список моделей из БД при открытии формы."""
         db = self.state.db
         models = db.list_all_models() if hasattr(db, "list_all_models") else []
         combo = self.cmb_model
@@ -87,8 +78,11 @@ class ModelTestPage(QWidget):
             suffix = "" if record.get("has_blob") else "  (нет данных для предсказания)"
             task = record.get("task_type") or "?"
             name = str(record.get("name") or f"Модель {record['id']}")
-            # В названии новых моделей задача уже есть - не дублируем её.
+
             label = name if task in name else f"{name} — {task}"
+            target = str(record.get("target") or "").strip()
+            if target and target not in label:
+                label = f"{label} · цель: {target}"
             combo.addItem(f"{label}  [#{record['id']}]" + suffix,
                           record["id"])
         if current is not None:
@@ -147,7 +141,6 @@ class ModelTestPage(QWidget):
         self.btn_predict.setEnabled(bool(factors))
 
     def _set_formula(self, info: dict, features: dict | None = None) -> None:
-        """Рисует формулу; категориальные фрагменты получают подсказку."""
         try:
             html, tooltips = formula_html(info, features=features)
         except Exception:
@@ -156,13 +149,14 @@ class ModelTestPage(QWidget):
         self.lbl_formula.setText(html)
 
     def _on_formula_link_hovered(self, href: str) -> None:
-        """Подсказка с весами категорий при наведении на фрагмент."""
         if not href:
-            QToolTip.hideText()
+            hide_html_hint(self)
             return
         tooltip = self._formula_tooltips.get(href)
         if tooltip:
-            QToolTip.showText(QCursor.pos(), tooltip, self.lbl_formula)
+            show_html_hint(self, self.lbl_formula, QCursor.pos(), tooltip)
+        else:
+            hide_html_hint(self)
 
     def _clear_inputs(self) -> None:
         layout = self.factorsHostLayout
@@ -182,7 +176,6 @@ class ModelTestPage(QWidget):
         self.factorsHostLayout.addStretch(1)
 
     def _build_inputs(self, artifact: dict) -> None:
-        """Создаёт по полю на каждый фактор модели."""
         self._clear_inputs()
         factors = list(artifact.get("factors") or [])
         categorical = set(artifact.get("categorical") or [])
@@ -275,7 +268,6 @@ class ModelTestPage(QWidget):
             if probability is not None:
                 proba = outcome.get("proba") or []
                 if value in classes and len(proba) == len(classes):
-                    # Вероятность именно предсказанного класса.
                     prob = float(proba[classes.index(value)])
                 elif len(classes) >= 2 and bool(artifact.get("binary", True)) \
                         and value == classes[0]:
@@ -287,6 +279,6 @@ class ModelTestPage(QWidget):
         else:
             text = f"Предсказанное значение цели: {float(value):.4f}"
         self.lbl_result.setText(text)
-        # Подставляем введённые значения в формулу и показываем итог.
+
         if self._formula and self._formula.get("applicable"):
             self._set_formula(self._formula, features=outcome.get("features"))
